@@ -85,6 +85,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
+      - name: Ensure unzip is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+          }
+
       - uses: subosito/flutter-action@v2.23.0
         with:
           channel: stable
@@ -162,9 +169,10 @@ jobs:
       - name: Install Fedora build dependencies
         run: |
           dnf install -y \
-            git curl unzip xz tar gzip which jq rpm-build \
+            git curl unzip xz tar gzip zstd which jq rpm-build \
             clang cmake ninja-build pkgconf-pkg-config \
             gtk3-devel webkit2gtk4.1-devel libstdc++-devel mesa-libGLU-devel
+          dnf upgrade -y zstd libzstd
 
       - uses: actions/checkout@v7.0.1
 
@@ -194,6 +202,7 @@ jobs:
           else
             FLUTTER_ARCH="$HOST_ARCH"
           fi
+          RPM_DATE="$(LC_ALL=C date '+%a %b %d %Y')"
           RPM_TOP="${PWD}/build/rpmbuild"
           mkdir -p "${RPM_TOP}"/{BUILD,RPMS,SOURCES,SPECS,SRPMS} dist
           cp -r "build/linux/${FLUTTER_ARCH}/release/bundle" "${RPM_TOP}/SOURCES/bundle"
@@ -217,7 +226,7 @@ jobs:
           mkdir -p %{buildroot}/opt/anime_get
           cp -a %{_sourcedir}/bundle/* %{buildroot}/opt/anime_get/
           mkdir -p %{buildroot}/usr/bin
-          ln -s /opt/anime_get/anime_get %{buildroot}/usr/bin/anime_get
+          ln -s ../../opt/anime_get/anime_get %{buildroot}/usr/bin/anime_get
           mkdir -p %{buildroot}/usr/share/icons/hicolor/512x512/apps
           install -m 644 %{_sourcedir}/anime_get.png %{buildroot}/usr/share/icons/hicolor/512x512/apps/anime_get.png
           mkdir -p %{buildroot}/usr/share/applications
@@ -237,6 +246,10 @@ jobs:
           /usr/bin/anime_get
           /usr/share/icons/hicolor/512x512/apps/anime_get.png
           /usr/share/applications/anime_get.desktop
+
+          %changelog
+          * ${RPM_DATE} AnimeGet <noreply@github.com> - ${RPM_VERSION}-1
+          - Release ${VERSION}
           EOF
 
           rpmbuild -bb --define "_topdir ${RPM_TOP}" "${RPM_TOP}/SPECS/anime_get.spec"
