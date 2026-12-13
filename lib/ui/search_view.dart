@@ -23,13 +23,66 @@ class SearchPane extends StatefulWidget {
 
 class _SearchPaneState extends State<SearchPane> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  final LayerLink _searchBarLink = LayerLink();
+  final OverlayPortalController _historyOverlayController =
+      OverlayPortalController();
+  final GlobalKey _searchBarKey = GlobalKey();
+  final Object _searchTapGroup = Object();
 
   String _selectedSeason = '';
   bool _multiSelectMode = true;
   Cartoon? _lastCartoon;
 
   @override
+  void initState() {
+    super.initState();
+    _searchFocusNode.addListener(_onSearchFocusChanged);
+    _searchController.addListener(_syncHistoryOverlay);
+  }
+
+  List<String> _filteredHistory() {
+    final history = widget.manager.searchHistory;
+    final query = _searchController.text.trim().toLowerCase();
+    if (query.isEmpty) return history;
+    return history.where((item) => item.toLowerCase().contains(query)).toList();
+  }
+
+  void _syncHistoryOverlay() {
+    if (!mounted) return;
+    final shouldShow =
+        _searchFocusNode.hasFocus && _filteredHistory().isNotEmpty;
+    if (shouldShow && !_historyOverlayController.isShowing) {
+      _historyOverlayController.show();
+    } else if (!shouldShow && _historyOverlayController.isShowing) {
+      _historyOverlayController.hide();
+    }
+  }
+
+  void _onSearchFocusChanged() {
+    _syncHistoryOverlay();
+    if (mounted) setState(() {});
+  }
+
+  void _closeHistoryDropdown() {
+    if (_historyOverlayController.isShowing) {
+      _historyOverlayController.hide();
+    }
+    if (_searchFocusNode.hasFocus) {
+      _searchFocusNode.unfocus();
+    }
+  }
+
+  void _submitSearch([String? overrideQuery]) {
+    _closeHistoryDropdown();
+    widget.manager.performSearch(overrideQuery ?? _searchController.text);
+  }
+
+  @override
   void dispose() {
+    _searchFocusNode.removeListener(_onSearchFocusChanged);
+    _searchController.removeListener(_syncHistoryOverlay);
+    _searchFocusNode.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -246,85 +299,103 @@ class _SearchPaneState extends State<SearchPane> {
     final cs = Theme.of(context).colorScheme;
     final manager = widget.manager;
 
-    final searchBar = Container(
-      height: widget.isDesktop ? 50 : 48,
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: cs.outlineVariant),
-        boxShadow: AppTheme.softShadow(context),
-      ),
-      padding: EdgeInsets.only(
-        left: widget.isDesktop ? 16 : 14,
-        right: 6,
-      ),
-      child: Row(
-        children: <Widget>[
-          Icon(Icons.search_rounded, size: 20, color: cs.primary),
-          const SizedBox(width: 10),
-          Expanded(
-            child: TextField(
-              controller: _searchController,
-              style: const TextStyle(fontSize: 14.5),
-              decoration: InputDecoration(
-                hintText: widget.isDesktop
-                    ? '搜索动漫名称 (例如: 大王饶命)'
-                    : '搜索动漫名称，如 大王饶命',
-                hintStyle: TextStyle(
-                  color: cs.onSurfaceVariant.withValues(alpha: 0.75),
-                ),
-                border: InputBorder.none,
-                isDense: true,
+    final searchBar = CompositedTransformTarget(
+      link: _searchBarLink,
+      child: OverlayPortal(
+        controller: _historyOverlayController,
+        overlayChildBuilder: _buildHistoryDropdown,
+        child: TapRegion(
+          groupId: _searchTapGroup,
+          onTapOutside: (_) => _closeHistoryDropdown(),
+          child: Container(
+            key: _searchBarKey,
+            height: widget.isDesktop ? 50 : 48,
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color:
+                    _searchFocusNode.hasFocus ? cs.primary : cs.outlineVariant,
+                width: _searchFocusNode.hasFocus ? 1.5 : 1,
               ),
-              onSubmitted: (val) => manager.performSearch(val),
+              boxShadow: AppTheme.softShadow(context),
+            ),
+            padding: EdgeInsets.only(
+              left: widget.isDesktop ? 16 : 14,
+              right: 6,
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(Icons.search_rounded, size: 20, color: cs.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    focusNode: _searchFocusNode,
+                    onTap: _syncHistoryOverlay,
+                    style: const TextStyle(fontSize: 14.5),
+                    decoration: InputDecoration(
+                      hintText: widget.isDesktop
+                          ? '搜索动漫名称 (例如: 大王饶命)'
+                          : '搜索动漫名称，如 大王饶命',
+                      hintStyle: TextStyle(
+                        color: cs.onSurfaceVariant.withValues(alpha: 0.75),
+                      ),
+                      border: InputBorder.none,
+                      isDense: true,
+                    ),
+                    onSubmitted: _submitSearch,
+                  ),
+                ),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (context, value, _) {
+                    if (value.text.isEmpty || manager.isSearching) {
+                      return const SizedBox.shrink();
+                    }
+                    return IconButton(
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 18,
+                        color: cs.onSurfaceVariant,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      tooltip: '清除输入',
+                      onPressed: _searchController.clear,
+                    );
+                  },
+                ),
+                if (manager.isSearching)
+                  const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                else
+                  FilledButton(
+                    onPressed: _submitSearch,
+                    style: FilledButton.styleFrom(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: widget.isDesktop ? 18 : 14,
+                      ),
+                      minimumSize: const Size(0, 36),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                    ),
+                    child: const Text('检索'),
+                  ),
+              ],
             ),
           ),
-          ValueListenableBuilder<TextEditingValue>(
-            valueListenable: _searchController,
-            builder: (context, value, _) {
-              if (value.text.isEmpty || manager.isSearching) {
-                return const SizedBox.shrink();
-              }
-              return IconButton(
-                icon: Icon(
-                  Icons.close_rounded,
-                  size: 18,
-                  color: cs.onSurfaceVariant,
-                ),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(
-                  minWidth: 32,
-                  minHeight: 32,
-                ),
-                tooltip: '清除输入',
-                onPressed: _searchController.clear,
-              );
-            },
-          ),
-          if (manager.isSearching)
-            const Padding(
-              padding: EdgeInsets.all(10),
-              child: SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            )
-          else
-            FilledButton(
-              onPressed: () => manager.performSearch(_searchController.text),
-              style: FilledButton.styleFrom(
-                padding: EdgeInsets.symmetric(
-                  horizontal: widget.isDesktop ? 18 : 14,
-                ),
-                minimumSize: const Size(0, 36),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(11),
-                ),
-              ),
-              child: const Text('检索'),
-            ),
-        ],
+        ),
       ),
     );
 
@@ -386,60 +457,165 @@ class _SearchPaneState extends State<SearchPane> {
           const SizedBox(height: 10),
           sourceSelector,
         ],
-        if (manager.searchHistory.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              Icon(
-                Icons.history_rounded,
-                size: 15,
-                color: cs.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: manager.searchHistory.map((term) {
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: InputChip(
-                          label: Text(
-                            term,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          backgroundColor: cs.surfaceContainerLowest,
-                          visualDensity: VisualDensity.compact,
-                          materialTapTargetSize:
-                              MaterialTapTargetSize.shrinkWrap,
-                          onPressed: () {
-                            _searchController.text = term;
-                            manager.performSearch(term);
-                          },
-                          onDeleted: () =>
-                              manager.removeSearchHistoryItem(term),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-              ),
-              TextButton(
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  minimumSize: const Size(0, 28),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: manager.clearSearchHistory,
-                child: const Text('清空', style: TextStyle(fontSize: 12)),
-              ),
-            ],
-          ),
-        ],
       ],
+    );
+  }
+
+  Widget _buildHistoryDropdown(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final box =
+        _searchBarKey.currentContext?.findRenderObject() as RenderBox?;
+    final width = box?.size.width ?? (widget.isDesktop ? 560.0 : 320.0);
+
+    return Positioned(
+      top: 0,
+      left: 0,
+      child: CompositedTransformFollower(
+        link: _searchBarLink,
+        showWhenUnlinked: false,
+        targetAnchor: Alignment.bottomLeft,
+        followerAnchor: Alignment.topLeft,
+        offset: const Offset(0, 6),
+        child: TapRegion(
+          groupId: _searchTapGroup,
+          child: ListenableBuilder(
+            listenable: Listenable.merge(<Listenable>[
+              widget.manager,
+              _searchController,
+            ]),
+            builder: (context, _) {
+              final items = _filteredHistory();
+              if (items.isEmpty) return const SizedBox.shrink();
+              return Material(
+                elevation: 8,
+                shadowColor: Colors.black.withValues(alpha: 0.14),
+                color: cs.surfaceContainerLowest,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(
+                    color: cs.outlineVariant.withValues(alpha: 0.8),
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: SizedBox(
+                  width: width,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 8, 8, 4),
+                        child: Row(
+                          children: <Widget>[
+                            Text(
+                              '最近搜索',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                            const Spacer(),
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                minimumSize: const Size(0, 26),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: () {
+                                widget.manager.clearSearchHistory();
+                                _historyOverlayController.hide();
+                              },
+                              child: const Text(
+                                '清空',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Divider(
+                        height: 1,
+                        color: cs.outlineVariant.withValues(alpha: 0.45),
+                      ),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 260),
+                        child: ListView.builder(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          shrinkWrap: true,
+                          itemCount: items.length,
+                          itemBuilder: (context, index) {
+                            final term = items[index];
+                            return InkWell(
+                              onTap: () {
+                                _searchController.text = term;
+                                _searchController.selection =
+                                    TextSelection.collapsed(
+                                  offset: term.length,
+                                );
+                                _submitSearch(term);
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 9,
+                                ),
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.history_rounded,
+                                      size: 16,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        term,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: cs.onSurface,
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: Icon(
+                                        Icons.close_rounded,
+                                        size: 15,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 28,
+                                        minHeight: 28,
+                                      ),
+                                      tooltip: '移除',
+                                      onPressed: () {
+                                        widget.manager
+                                            .removeSearchHistoryItem(term);
+                                        if (_filteredHistory().isEmpty) {
+                                          _historyOverlayController.hide();
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
     );
   }
 
