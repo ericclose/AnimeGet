@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/anime_models.dart';
 import '../services/download_manager.dart';
+import 'theme.dart';
 import 'widgets/common_widgets.dart';
 
 enum _TaskFilter {
@@ -89,9 +90,9 @@ class _TasksPaneState extends State<TasksPane> {
         constraints: const BoxConstraints(maxWidth: 1360),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            widget.isDesktop ? 24 : 14,
+            widget.isDesktop ? 24 : 16,
             widget.isDesktop ? 20 : 12,
-            widget.isDesktop ? 24 : 14,
+            widget.isDesktop ? 24 : 16,
             widget.isDesktop ? 20 : 12,
           ),
           child: widget.isDesktop
@@ -99,7 +100,7 @@ class _TasksPaneState extends State<TasksPane> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     SizedBox(
-                      width: 380,
+                      width: 390,
                       child: _buildTaskList(
                         context,
                         allTasks,
@@ -107,7 +108,7 @@ class _TasksPaneState extends State<TasksPane> {
                         selectedTask,
                       ),
                     ),
-                    const SizedBox(width: 16),
+                    const SizedBox(width: 18),
                     Expanded(child: _buildTaskDetail(context, selectedTask)),
                   ],
                 )
@@ -116,10 +117,25 @@ class _TasksPaneState extends State<TasksPane> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         TextButton.icon(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
+                            ),
+                            minimumSize: const Size(0, 34),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
                           onPressed: () => _setMobileDetail(false),
-                          icon: const Icon(Icons.arrow_back),
-                          label: const Text('返回任务列表'),
+                          icon: const Icon(
+                            Icons.arrow_back_ios_new_rounded,
+                            size: 15,
+                          ),
+                          label: const Text(
+                            '返回任务列表',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
                         ),
+                        const SizedBox(height: 8),
                         Expanded(child: _buildTaskDetail(context, selectedTask)),
                       ],
                     )
@@ -136,6 +152,7 @@ class _TasksPaneState extends State<TasksPane> {
     DownloadTask? selectedTask,
   ) {
     final cs = Theme.of(context).colorScheme;
+    final success = AppTheme.successColor(context);
     final manager = widget.manager;
     final hasActive = allTasks.any(
       (t) => t.isActive || t.phase == DownloadPhase.queued,
@@ -162,13 +179,19 @@ class _TasksPaneState extends State<TasksPane> {
       };
     }
 
+    final compactBtnStyle = TextButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      minimumSize: const Size(0, 32),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+
     final listContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Padding(
           padding: EdgeInsets.fromLTRB(
-            widget.isDesktop ? 16 : 4,
-            widget.isDesktop ? 14 : 4,
+            widget.isDesktop ? 16 : 2,
+            widget.isDesktop ? 14 : 2,
             widget.isDesktop ? 10 : 0,
             8,
           ),
@@ -180,15 +203,15 @@ class _TasksPaneState extends State<TasksPane> {
                       style: Theme.of(context)
                           .textTheme
                           .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.bold),
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                     const Spacer(),
                     TextButton(
+                      style: compactBtnStyle,
                       onPressed: () {
                         setState(() {
                           final visibleIds = tasks.map((t) => t.id).toSet();
-                          final allSelected =
-                              visibleIds.isNotEmpty &&
+                          final allSelected = visibleIds.isNotEmpty &&
                               visibleIds.every(_selectedIds.contains);
                           if (allSelected) {
                             _selectedIds.removeAll(visibleIds);
@@ -205,8 +228,12 @@ class _TasksPaneState extends State<TasksPane> {
                       ),
                     ),
                     TextButton.icon(
-                      style: TextButton.styleFrom(
-                        foregroundColor: cs.error,
+                      style: compactBtnStyle.copyWith(
+                        foregroundColor: WidgetStatePropertyAll<Color>(
+                          _selectedIds.isEmpty
+                              ? cs.onSurfaceVariant.withValues(alpha: 0.4)
+                              : cs.error,
+                        ),
                       ),
                       onPressed: _selectedIds.isEmpty
                           ? null
@@ -216,10 +243,11 @@ class _TasksPaneState extends State<TasksPane> {
                                   .toList();
                               _confirmDeleteTasks(context, selectedTasks);
                             },
-                      icon: const Icon(Icons.delete_outline, size: 18),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 17),
                       label: Text('删除 (${_selectedIds.length})'),
                     ),
                     TextButton(
+                      style: compactBtnStyle,
                       onPressed: () => setState(() {
                         _isSelectionMode = false;
                         _selectedIds.clear();
@@ -231,11 +259,18 @@ class _TasksPaneState extends State<TasksPane> {
               : Row(
                   children: <Widget>[
                     Text(
-                      '下载队列 (${allTasks.length})',
+                      '下载队列',
                       style: Theme.of(context)
                           .textTheme
                           .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.bold),
+                          ?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(width: 8),
+                    PillBadge(
+                      text: '${allTasks.length}',
+                      backgroundColor: cs.surfaceContainerLow,
+                      foregroundColor: cs.onSurfaceVariant,
+                      isMono: true,
                     ),
                     const Spacer(),
                     if (allTasks.isNotEmpty)
@@ -250,13 +285,19 @@ class _TasksPaneState extends State<TasksPane> {
                     if (hasActive)
                       IconButton(
                         tooltip: '全部暂停',
-                        icon: const Icon(Icons.pause_circle_outline, size: 20),
+                        icon: const Icon(
+                          Icons.pause_circle_outline_rounded,
+                          size: 20,
+                        ),
                         onPressed: manager.pauseAllTasks,
                       ),
                     if (allTasks.any((t) => t.phase == DownloadPhase.paused))
                       IconButton(
                         tooltip: '全部继续',
-                        icon: const Icon(Icons.play_circle_outline, size: 20),
+                        icon: const Icon(
+                          Icons.play_circle_outline_rounded,
+                          size: 20,
+                        ),
                         onPressed: manager.resumeAllTasks,
                       ),
                     if (hasCompleted)
@@ -304,38 +345,18 @@ class _TasksPaneState extends State<TasksPane> {
             }).toList(),
           ),
         ),
-        if (widget.isDesktop) Divider(height: 1, color: cs.outlineVariant),
+        if (widget.isDesktop) const Divider(),
         Expanded(
           child: tasks.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Container(
-                        width: 64,
-                        height: 64,
-                        decoration: BoxDecoration(
-                          color: cs.surfaceContainerLow,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.download_for_offline_outlined,
-                          size: 30,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        allTasks.isEmpty ? '暂无下载任务' : '当前筛选下无任务',
-                        style: TextStyle(color: cs.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
+              ? EmptyStateView(
+                  icon: Icons.download_for_offline_outlined,
+                  title: allTasks.isEmpty ? '暂无下载任务' : '当前筛选下无任务',
+                  subtitle: allTasks.isEmpty ? '在「搜索」页选择剧集即可加入高速队列' : null,
                 )
               : ListView.separated(
                   padding: EdgeInsets.all(widget.isDesktop ? 12 : 0),
                   itemCount: tasks.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
                     final task = tasks[index];
                     return ListenableBuilder(
@@ -348,18 +369,23 @@ class _TasksPaneState extends State<TasksPane> {
                                 widget.isDesktop &&
                                 selectedTask?.id == task.id);
                         final progressColor = switch (task.phase) {
-                          DownloadPhase.completed => const Color(0xFF047857),
+                          DownloadPhase.completed => success,
                           DownloadPhase.failed => cs.error,
                           DownloadPhase.paused => cs.outline,
                           _ => cs.primary,
                         };
+                        final subtitleText =
+                            task.phase == DownloadPhase.completed
+                                ? '已完成 · ${task.source.displayName}'
+                                : task.statusDescription;
+
                         return Material(
                           color: isSelected
-                              ? cs.primaryContainer.withValues(alpha: 0.45)
+                              ? cs.primaryContainer.withValues(alpha: 0.48)
                               : cs.surfaceContainerLowest,
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(16),
                           child: InkWell(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(16),
                             onLongPress: () {
                               HapticFeedback.selectionClick();
                               setState(() {
@@ -385,16 +411,26 @@ class _TasksPaneState extends State<TasksPane> {
                                 _setMobileDetail(true);
                               }
                             },
-                            child: Container(
-                              padding: const EdgeInsets.all(12),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 150),
+                              padding: const EdgeInsets.fromLTRB(
+                                14,
+                                12,
+                                10,
+                                10,
+                              ),
                               decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
                                   color: isSelected
                                       ? cs.primary
-                                      : cs.outlineVariant.withValues(alpha: 0.7),
-                                  width: isSelected ? 1.5 : 1,
+                                      : cs.outlineVariant
+                                          .withValues(alpha: 0.8),
+                                  width: isSelected ? 1.6 : 1,
                                 ),
+                                boxShadow: isSelected || widget.isDesktop
+                                    ? null
+                                    : AppTheme.softShadow(context),
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -407,8 +443,8 @@ class _TasksPaneState extends State<TasksPane> {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.bold,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
                                           ),
                                         ),
                                       ),
@@ -416,13 +452,13 @@ class _TasksPaneState extends State<TasksPane> {
                                         const SizedBox(width: 6),
                                         Container(
                                           padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2,
+                                            horizontal: 7,
+                                            vertical: 2.5,
                                           ),
                                           decoration: BoxDecoration(
                                             color: cs.secondaryContainer,
                                             borderRadius:
-                                                BorderRadius.circular(6),
+                                                BorderRadius.circular(999),
                                           ),
                                           child: Row(
                                             mainAxisSize: MainAxisSize.min,
@@ -436,10 +472,11 @@ class _TasksPaneState extends State<TasksPane> {
                                               Text(
                                                 '${task.activeConnections}',
                                                 style: TextStyle(
-                                                  fontSize: 10,
+                                                  fontSize: 10.5,
                                                   fontFamily: 'monospace',
-                                                  color: cs.onSecondaryContainer,
-                                                  fontWeight: FontWeight.w600,
+                                                  color:
+                                                      cs.onSecondaryContainer,
+                                                  fontWeight: FontWeight.w700,
                                                 ),
                                               ),
                                             ],
@@ -450,45 +487,47 @@ class _TasksPaneState extends State<TasksPane> {
                                         const SizedBox(width: 6),
                                         Container(
                                           padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2,
+                                            horizontal: 7,
+                                            vertical: 2.5,
                                           ),
                                           decoration: BoxDecoration(
                                             color: cs.primaryContainer,
                                             borderRadius:
-                                                BorderRadius.circular(6),
+                                                BorderRadius.circular(999),
                                           ),
                                           child: Text(
                                             task.downloadSpeed,
                                             style: TextStyle(
-                                              fontSize: 10,
+                                              fontSize: 10.5,
                                               fontFamily: 'monospace',
                                               color: cs.onPrimaryContainer,
-                                              fontWeight: FontWeight.w600,
+                                              fontWeight: FontWeight.w700,
                                             ),
                                           ),
                                         ),
                                       ],
                                     ],
                                   ),
-                                  const SizedBox(height: 8),
-                                  LinearProgressIndicator(
-                                    value: task.progress,
-                                    minHeight: 5,
-                                    color: progressColor,
-                                    backgroundColor: cs.surfaceContainer,
-                                    borderRadius: BorderRadius.circular(4),
+                                  const SizedBox(height: 10),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: LinearProgressIndicator(
+                                      value: task.progress,
+                                      minHeight: 5,
+                                      color: progressColor,
+                                      backgroundColor: cs.surfaceContainer,
+                                    ),
                                   ),
                                   const SizedBox(height: 6),
                                   Row(
                                     children: <Widget>[
                                       Expanded(
                                         child: Text(
-                                          task.statusDescription,
+                                          subtitleText,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
-                                            fontSize: 11.5,
+                                            fontSize: 12,
                                             color: task.phase ==
                                                     DownloadPhase.failed
                                                 ? cs.error
@@ -516,10 +555,11 @@ class _TasksPaneState extends State<TasksPane> {
       return listContent;
     }
 
-    return DashboardSurfaceCard(child: listContent);
+    return DashboardSurfaceCard(elevated: true, child: listContent);
   }
 
   Widget _taskActionButtons(BuildContext context, DownloadTask task) {
+    final cs = Theme.of(context).colorScheme;
     final manager = widget.manager;
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -527,41 +567,49 @@ class _TasksPaneState extends State<TasksPane> {
         if (task.phase == DownloadPhase.downloading ||
             task.phase == DownloadPhase.parsing)
           IconButton(
-            icon: const Icon(Icons.pause, size: 18),
+            icon: const Icon(Icons.pause_rounded, size: 19),
             tooltip: '暂停',
             visualDensity: VisualDensity.compact,
             onPressed: () => manager.pauseTask(task),
           ),
         if (task.phase == DownloadPhase.paused)
           IconButton(
-            icon: const Icon(Icons.play_arrow, size: 18),
+            icon: const Icon(Icons.play_arrow_rounded, size: 20),
             tooltip: '继续',
             visualDensity: VisualDensity.compact,
             onPressed: () => manager.resumeTask(task),
           ),
         if (task.phase == DownloadPhase.failed)
           IconButton(
-            icon: const Icon(Icons.refresh, size: 18),
+            icon: const Icon(Icons.refresh_rounded, size: 19),
             tooltip: '重试',
             visualDensity: VisualDensity.compact,
             onPressed: () => manager.retryTask(task),
           ),
         if (task.phase == DownloadPhase.completed) ...<Widget>[
           IconButton(
-            icon: const Icon(Icons.play_circle_outline, size: 19),
+            icon: Icon(
+              Icons.play_circle_outline_rounded,
+              size: 20,
+              color: cs.primary,
+            ),
             tooltip: '播放视频',
             visualDensity: VisualDensity.compact,
             onPressed: () => manager.openVideoFile(task.outputPath),
           ),
           IconButton(
-            icon: const Icon(Icons.folder_open, size: 18),
+            icon: const Icon(Icons.folder_open_rounded, size: 19),
             tooltip: '打开所在目录',
             visualDensity: VisualDensity.compact,
             onPressed: () => manager.openInFileManager(task.outputPath),
           ),
         ],
         IconButton(
-          icon: const Icon(Icons.delete_outline, size: 18),
+          icon: Icon(
+            Icons.delete_outline_rounded,
+            size: 19,
+            color: cs.onSurfaceVariant,
+          ),
           tooltip: '删除',
           visualDensity: VisualDensity.compact,
           onPressed: () => _confirmDeleteTask(context, task),
@@ -572,13 +620,15 @@ class _TasksPaneState extends State<TasksPane> {
 
   Widget _buildTaskDetail(BuildContext context, DownloadTask? task) {
     final cs = Theme.of(context).colorScheme;
+    final success = AppTheme.successColor(context);
+
     if (task == null) {
-      return DashboardSurfaceCard(
-        child: Center(
-          child: Text(
-            '请选择左侧任务查看分片与进度详情',
-            style: TextStyle(color: cs.onSurfaceVariant),
-          ),
+      return const DashboardSurfaceCard(
+        elevated: true,
+        child: EmptyStateView(
+          icon: Icons.analytics_outlined,
+          title: '选择任务查看详情',
+          subtitle: '点击左侧队列中的任务即可查看实时连接、直链地址与分片网格',
         ),
       );
     }
@@ -586,7 +636,16 @@ class _TasksPaneState extends State<TasksPane> {
     return ListenableBuilder(
       listenable: task,
       builder: (context, _) {
+        final progressColor = switch (task.phase) {
+          DownloadPhase.completed => success,
+          DownloadPhase.failed => cs.error,
+          DownloadPhase.paused => cs.outline,
+          _ => cs.primary,
+        };
+        final pctText = '${(task.progress * 100).toStringAsFixed(0)}%';
+
         return DashboardSurfaceCard(
+          elevated: true,
           padding: EdgeInsets.all(widget.isDesktop ? 24 : 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -596,7 +655,10 @@ class _TasksPaneState extends State<TasksPane> {
                 style: (widget.isDesktop
                         ? Theme.of(context).textTheme.headlineSmall
                         : Theme.of(context).textTheme.titleLarge)
-                    ?.copyWith(fontWeight: FontWeight.bold),
+                    ?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                ),
               ),
               const SizedBox(height: 10),
               _buildTaskMetaBadges(context, task),
@@ -605,7 +667,7 @@ class _TasksPaneState extends State<TasksPane> {
               if (task.phase == DownloadPhase.completed) ...<Widget>[
                 const SizedBox(height: 12),
                 Wrap(
-                  spacing: 8,
+                  spacing: 10,
                   runSpacing: 8,
                   children: <Widget>[
                     FilledButton.icon(
@@ -617,17 +679,37 @@ class _TasksPaneState extends State<TasksPane> {
                     FilledButton.tonalIcon(
                       onPressed: () =>
                           widget.manager.openInFileManager(task.outputPath),
-                      icon: const Icon(Icons.folder_open, size: 18),
+                      icon: const Icon(Icons.folder_open_rounded, size: 18),
                       label: const Text('打开所在目录'),
                     ),
                   ],
                 ),
               ],
               const SizedBox(height: 16),
-              LinearProgressIndicator(
-                value: task.progress,
-                minHeight: 8,
-                borderRadius: BorderRadius.circular(4),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: task.progress,
+                        minHeight: 7,
+                        color: progressColor,
+                        backgroundColor: cs.surfaceContainer,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    pctText,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontFamily: 'monospace',
+                      fontWeight: FontWeight.w700,
+                      color: progressColor,
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 16),
               Expanded(
@@ -641,8 +723,8 @@ class _TasksPaneState extends State<TasksPane> {
                             Text(
                               '直链地址',
                               style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
                                 color: cs.onSurfaceVariant,
                               ),
                             ),
@@ -666,7 +748,6 @@ class _TasksPaneState extends State<TasksPane> {
                                     const SnackBar(
                                       content: Text('已复制直链地址'),
                                       duration: Duration(seconds: 2),
-                                      behavior: SnackBarBehavior.floating,
                                     ),
                                   );
                               },
@@ -681,30 +762,40 @@ class _TasksPaneState extends State<TasksPane> {
                         const SizedBox(height: 6),
                         Container(
                           width: double.infinity,
-                          padding: const EdgeInsets.all(10),
+                          padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
                             color: cs.surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: cs.outlineVariant),
+                            borderRadius: BorderRadius.circular(12),
                           ),
                           child: SelectableText(
                             task.resolvedUrl!,
                             style: const TextStyle(
-                              fontSize: 12,
+                              fontSize: 11.5,
+                              height: 1.4,
                               fontFamily: 'monospace',
                             ),
                           ),
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 18),
                       ],
                       if (task.segmentsStatus.isNotEmpty) ...<Widget>[
-                        Text(
-                          '分片状态网格 (${task.completedCount}/${task.totalCount})',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: cs.onSurface,
-                          ),
+                        Row(
+                          children: <Widget>[
+                            Text(
+                              '分片状态 (${task.completedCount}/${task.totalCount})',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: cs.onSurface,
+                              ),
+                            ),
+                            const Spacer(),
+                            _legendDot(context, success, '完成'),
+                            const SizedBox(width: 8),
+                            _legendDot(context, cs.surfaceContainerHigh, '待下'),
+                            const SizedBox(width: 8),
+                            _legendDot(context, cs.error, '失败'),
+                          ],
                         ),
                         const SizedBox(height: 10),
                         Wrap(
@@ -714,15 +805,15 @@ class _TasksPaneState extends State<TasksPane> {
                             final Color color;
                             switch (state) {
                               case SegmentState.downloaded:
-                                color = const Color(0xFF047857);
+                                color = success;
                               case SegmentState.failed:
                                 color = cs.error;
                               case SegmentState.pending:
-                                color = cs.surfaceContainer;
+                                color = cs.surfaceContainerHigh;
                             }
                             return Container(
-                              width: 12,
-                              height: 12,
+                              width: 11,
+                              height: 11,
                               decoration: BoxDecoration(
                                 color: color,
                                 borderRadius: BorderRadius.circular(3),
@@ -742,30 +833,53 @@ class _TasksPaneState extends State<TasksPane> {
     );
   }
 
+  Widget _legendDot(BuildContext context, Color color, String label) {
+    final cs = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+
   Widget _buildTaskMetaBadges(BuildContext context, DownloadTask task) {
     final cs = Theme.of(context).colorScheme;
+    final success = AppTheme.successColor(context);
     final (IconData phaseIcon, String phaseLabel, Color bg, Color fg) =
         switch (task.phase) {
       DownloadPhase.completed => (
-          Icons.check_circle_outline,
+          Icons.check_circle_outline_rounded,
           '下载成功',
-          const Color(0xFF047857).withValues(alpha: 0.14),
-          const Color(0xFF047857),
+          success.withValues(alpha: 0.14),
+          success,
         ),
       DownloadPhase.failed => (
-          Icons.error_outline,
+          Icons.error_outline_rounded,
           '下载失败',
           cs.errorContainer,
           cs.onErrorContainer,
         ),
       DownloadPhase.paused => (
-          Icons.pause_circle_outline,
+          Icons.pause_circle_outline_rounded,
           '已暂停',
           cs.surfaceContainer,
           cs.onSurfaceVariant,
         ),
       DownloadPhase.downloading => (
-          Icons.downloading,
+          Icons.downloading_rounded,
           '下载中',
           cs.primaryContainer,
           cs.onPrimaryContainer,
@@ -777,13 +891,13 @@ class _TasksPaneState extends State<TasksPane> {
           cs.onTertiaryContainer,
         ),
       DownloadPhase.parsing => (
-          Icons.manage_search,
+          Icons.manage_search_rounded,
           '解析中',
           cs.secondaryContainer,
           cs.onSecondaryContainer,
         ),
       DownloadPhase.queued => (
-          Icons.schedule,
+          Icons.schedule_rounded,
           '等待中',
           cs.surfaceContainer,
           cs.onSurfaceVariant,
@@ -794,32 +908,34 @@ class _TasksPaneState extends State<TasksPane> {
       spacing: 8,
       runSpacing: 6,
       children: <Widget>[
-        _iconPill(
+        PillBadge(
           icon: Icons.dns_outlined,
-          label: task.source.displayName,
+          text: task.source.displayName,
           backgroundColor: cs.surfaceContainerLow,
           foregroundColor: cs.onSurfaceVariant,
-          borderColor: cs.outlineVariant,
+          borderColor: cs.outlineVariant.withValues(alpha: 0.8),
         ),
-        _iconPill(
+        PillBadge(
           icon: phaseIcon,
-          label: phaseLabel,
+          text: phaseLabel,
           backgroundColor: bg,
           foregroundColor: fg,
         ),
         if (task.isActive || task.activeConnections > 0)
-          _iconPill(
+          PillBadge(
             icon: Icons.hub_outlined,
-            label: '${task.activeConnections}',
+            text: '${task.activeConnections}',
             backgroundColor: cs.secondaryContainer,
             foregroundColor: cs.onSecondaryContainer,
+            isMono: true,
           ),
         if (task.downloadSpeed.isNotEmpty)
-          _iconPill(
-            icon: Icons.speed,
-            label: task.downloadSpeed,
+          PillBadge(
+            icon: Icons.speed_rounded,
+            text: task.downloadSpeed,
             backgroundColor: cs.primaryContainer,
             foregroundColor: cs.onPrimaryContainer,
+            isMono: true,
           ),
       ],
     );
@@ -928,38 +1044,6 @@ class _TasksPaneState extends State<TasksPane> {
     }
   }
 
-  Widget _iconPill({
-    required IconData icon,
-    required String label,
-    required Color backgroundColor,
-    required Color foregroundColor,
-    Color? borderColor,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(999),
-        border: borderColor != null ? Border.all(color: borderColor) : null,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(icon, size: 14, color: foregroundColor),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: foregroundColor,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildTaskStatusRow(BuildContext context, DownloadTask task) {
     final cs = Theme.of(context).colorScheme;
     if (task.phase == DownloadPhase.completed &&
@@ -970,8 +1054,7 @@ class _TasksPaneState extends State<TasksPane> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           color: cs.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: cs.outlineVariant),
+          borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -990,6 +1073,7 @@ class _TasksPaneState extends State<TasksPane> {
                 task.outputPath!,
                 style: TextStyle(
                   fontSize: 12,
+                  height: 1.4,
                   fontFamily: 'monospace',
                   color: cs.onSurface,
                 ),
@@ -1007,7 +1091,7 @@ class _TasksPaneState extends State<TasksPane> {
         Padding(
           padding: const EdgeInsets.only(top: 2),
           child: Icon(
-            isError ? Icons.error_outline : Icons.info_outline,
+            isError ? Icons.error_outline_rounded : Icons.info_outline_rounded,
             size: 16,
             color: isError ? cs.error : cs.onSurfaceVariant,
           ),

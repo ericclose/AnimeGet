@@ -1,3 +1,4 @@
+import AppKit
 //
 //  WebAuthenticationSession.swift
 //  flutter_inappwebview

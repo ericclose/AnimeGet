@@ -1,3 +1,4 @@
+import AppKit
 //
 //  NSAttributedString.swift
 //  flutter_inappwebview

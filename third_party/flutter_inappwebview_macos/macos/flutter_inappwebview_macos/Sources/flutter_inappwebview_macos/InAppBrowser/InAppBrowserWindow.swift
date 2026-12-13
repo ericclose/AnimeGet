@@ -1,3 +1,4 @@
+import AppKit
 //
 //  InAppBrowserNavigationController.swift
 //  flutter_inappwebview

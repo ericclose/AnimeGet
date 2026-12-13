@@ -1,3 +1,4 @@
+import AppKit
 //
 //  NSPrinter.swift
 //  flutter_inappwebview

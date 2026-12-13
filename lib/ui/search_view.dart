@@ -42,6 +42,13 @@ class _SearchPaneState extends State<SearchPane> {
     }
   }
 
+  void _selectSource(SearchSource source) {
+    widget.manager.changeSource(source);
+    if (_searchController.text.trim().isNotEmpty) {
+      widget.manager.performSearch(_searchController.text);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     _syncSeason();
@@ -52,9 +59,9 @@ class _SearchPaneState extends State<SearchPane> {
         constraints: const BoxConstraints(maxWidth: 1360),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            widget.isDesktop ? 24 : 14,
+            widget.isDesktop ? 24 : 16,
             widget.isDesktop ? 20 : 12,
-            widget.isDesktop ? 24 : 14,
+            widget.isDesktop ? 24 : 16,
             widget.isDesktop ? 20 : 12,
           ),
           child: Column(
@@ -65,8 +72,8 @@ class _SearchPaneState extends State<SearchPane> {
                 const SizedBox(height: 16),
               ],
               if (widget.isDesktop || widget.manager.selectedCartoon == null) ...<Widget>[
-                _buildToolbarPanel(context),
-                SizedBox(height: widget.isDesktop ? 16 : 12),
+                _buildSearchHero(context),
+                SizedBox(height: widget.isDesktop ? 16 : 14),
               ],
               Expanded(
                 child: widget.isDesktop
@@ -74,36 +81,39 @@ class _SearchPaneState extends State<SearchPane> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
                           SizedBox(
-                            width: 340,
+                            width: 350,
                             child: _buildResultsPanel(context),
                           ),
-                          const SizedBox(width: 16),
+                          const SizedBox(width: 18),
                           Expanded(child: _buildDetailPanel(context)),
                         ],
                       )
                     : (widget.manager.selectedCartoon != null
                         ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              Row(
-                                children: <Widget>[
-                                  TextButton.icon(
-                                    style: TextButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 4,
-                                      ),
-                                      minimumSize: const Size(0, 34),
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    onPressed:
-                                        widget.manager.clearSelectedCartoon,
-                                    icon: const Icon(Icons.arrow_back, size: 18),
-                                    label: const Text('返回搜索结果'),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 4,
                                   ),
-                                ],
+                                  minimumSize: const Size(0, 34),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed:
+                                    widget.manager.clearSelectedCartoon,
+                                icon: const Icon(
+                                  Icons.arrow_back_ios_new_rounded,
+                                  size: 15,
+                                ),
+                                label: const Text(
+                                  '返回搜索结果',
+                                  style: TextStyle(fontWeight: FontWeight.w600),
+                                ),
                               ),
-                              const SizedBox(height: 6),
+                              const SizedBox(height: 8),
                               Expanded(child: _buildDetailPanel(context)),
                             ],
                           )
@@ -118,6 +128,7 @@ class _SearchPaneState extends State<SearchPane> {
 
   Widget _buildKpiStrip(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final success = AppTheme.successColor(context);
     final manager = widget.manager;
     final activeCount = manager.downloadTasks.where((t) => t.isActive).length;
     final completedCount = manager.downloadTasks
@@ -129,7 +140,7 @@ class _SearchPaneState extends State<SearchPane> {
         Expanded(
           child: _kpiCard(
             context,
-            icon: Icons.dns_outlined,
+            icon: Icons.dns_rounded,
             accent: cs.primary,
             value: '${SearchSource.values.length}',
             label: '可用动漫源',
@@ -139,7 +150,7 @@ class _SearchPaneState extends State<SearchPane> {
         Expanded(
           child: _kpiCard(
             context,
-            icon: Icons.downloading_outlined,
+            icon: Icons.downloading_rounded,
             accent: cs.tertiary,
             value: '$activeCount',
             label: '进行中任务',
@@ -149,8 +160,8 @@ class _SearchPaneState extends State<SearchPane> {
         Expanded(
           child: _kpiCard(
             context,
-            icon: Icons.check_circle_outline,
-            accent: const Color(0xFF047857),
+            icon: Icons.check_circle_rounded,
+            accent: success,
             value: '$completedCount',
             label: '已完成剧集',
           ),
@@ -159,10 +170,10 @@ class _SearchPaneState extends State<SearchPane> {
         Expanded(
           child: _kpiCard(
             context,
-            icon: Icons.speed_outlined,
-            accent: cs.secondary,
+            icon: Icons.speed_rounded,
+            accent: cs.primary,
             value: manager.currentDownloadSpeedString,
-            label: '实时下载速率',
+            label: '实时总速率',
             isMono: true,
           ),
         ),
@@ -179,260 +190,256 @@ class _SearchPaneState extends State<SearchPane> {
     bool isMono = false,
   }) {
     final cs = Theme.of(context).colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: cs.outlineVariant),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(
-        child: Row(
-          children: <Widget>[
-            Container(width: 4, color: accent),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: cs.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(icon, color: accent, size: 22),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          Text(
-                            value,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: isMono ? 18 : 22,
-                              fontWeight: FontWeight.w700,
-                              fontFamily: isMono ? 'monospace' : null,
-                              fontFeatures: isMono
-                                  ? const <FontFeature>[
-                                      FontFeature.tabularFigures(),
-                                    ]
-                                  : null,
-                              color: cs.onSurface,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            label,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+    return DashboardSurfaceCard(
+      elevated: true,
+      borderRadius: 16,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
             ),
-          ],
-        ),
+            child: Icon(icon, color: accent, size: 21),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: isMono ? 18 : 21,
+                    fontWeight: FontWeight.w800,
+                    fontFamily: isMono ? 'monospace' : null,
+                    fontFeatures: isMono
+                        ? const <FontFeature>[FontFeature.tabularFigures()]
+                        : null,
+                    color: cs.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildToolbarPanel(BuildContext context) {
+  Widget _buildSearchHero(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final manager = widget.manager;
 
-    return Container(
-      padding: EdgeInsets.all(widget.isDesktop ? 18 : 12),
+    final searchBar = Container(
+      height: widget.isDesktop ? 50 : 48,
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: cs.outlineVariant),
+        boxShadow: AppTheme.softShadow(context),
+      ),
+      padding: EdgeInsets.only(
+        left: widget.isDesktop ? 16 : 14,
+        right: 6,
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(Icons.search_rounded, size: 20, color: cs.primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextField(
+              controller: _searchController,
+              style: const TextStyle(fontSize: 14.5),
+              decoration: InputDecoration(
+                hintText: widget.isDesktop
+                    ? '搜索动漫名称 (例如: 大王饶命)'
+                    : '搜索动漫名称，如 大王饶命',
+                hintStyle: TextStyle(
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.75),
+                ),
+                border: InputBorder.none,
+                isDense: true,
+              ),
+              onSubmitted: (val) => manager.performSearch(val),
+            ),
+          ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _searchController,
+            builder: (context, value, _) {
+              if (value.text.isEmpty || manager.isSearching) {
+                return const SizedBox.shrink();
+              }
+              return IconButton(
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: cs.onSurfaceVariant,
+                ),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(
+                  minWidth: 32,
+                  minHeight: 32,
+                ),
+                tooltip: '清除输入',
+                onPressed: _searchController.clear,
+              );
+            },
+          ),
+          if (manager.isSearching)
+            const Padding(
+              padding: EdgeInsets.all(10),
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else
+            FilledButton(
+              onPressed: () => manager.performSearch(_searchController.text),
+              style: FilledButton.styleFrom(
+                padding: EdgeInsets.symmetric(
+                  horizontal: widget.isDesktop ? 18 : 14,
+                ),
+                minimumSize: const Size(0, 36),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(11),
+                ),
+              ),
+              child: const Text('检索'),
+            ),
+        ],
+      ),
+    );
+
+    final sourceSelector = Container(
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: cs.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(widget.isDesktop ? 22 : 18),
-        border: Border.all(color: cs.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.7)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Container(
-                  height: widget.isDesktop ? 46 : 44,
-                  decoration: BoxDecoration(
-                    color: cs.surfaceContainerLowest,
-                    borderRadius: BorderRadius.circular(23),
-                    border: Border.all(color: cs.outline),
-                  ),
-                  padding: EdgeInsets.only(
-                    left: widget.isDesktop ? 16 : 12,
-                    right: 5,
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Icon(Icons.search, size: 19, color: cs.onSurfaceVariant),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _searchController,
-                          style: const TextStyle(fontSize: 14),
-                          decoration: InputDecoration(
-                            hintText: widget.isDesktop
-                                ? '搜索动漫名称 (例如: 大王饶命)'
-                                : '搜索动漫名称，如 大王饶命',
-                            border: InputBorder.none,
-                            isDense: true,
-                          ),
-                          onSubmitted: (val) => manager.performSearch(val),
-                        ),
-                      ),
-                      ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: _searchController,
-                        builder: (context, value, _) {
-                          if (value.text.isEmpty || manager.isSearching) {
-                            return const SizedBox.shrink();
-                          }
-                          return IconButton(
-                            icon: Icon(
-                              Icons.close_rounded,
-                              size: 18,
-                              color: cs.onSurfaceVariant,
-                            ),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                              minWidth: 32,
-                              minHeight: 32,
-                            ),
-                            tooltip: '清除输入',
-                            onPressed: () {
-                              _searchController.clear();
-                            },
-                          );
-                        },
-                      ),
-                      if (manager.isSearching)
-                        const Padding(
-                          padding: EdgeInsets.all(8),
-                          child: SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      else
-                        FilledButton(
-                          onPressed: () =>
-                              manager.performSearch(_searchController.text),
-                          style: FilledButton.styleFrom(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: widget.isDesktop ? 16 : 12,
-                            ),
-                            minimumSize: const Size(0, 34),
-                          ),
-                          child: const Text('检索'),
-                        ),
-                    ],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: SearchSource.values.map((source) {
+          final selected = manager.selectedSource == source;
+          return Material(
+            color: selected ? cs.surfaceContainerLowest : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(9),
+              onTap: () => _selectSource(source),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  boxShadow: selected ? AppTheme.softShadow(context) : null,
+                ),
+                child: Text(
+                  source.displayName,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? cs.primary : cs.onSurfaceVariant,
                   ),
                 ),
               ),
-              if (widget.isDesktop) ...<Widget>[
-                const SizedBox(width: 14),
-                ...SearchSource.values.map((source) {
-                  final selected = manager.selectedSource == source;
-                  return Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: ChoiceChip(
-                      label: Text(source.displayName),
-                      selected: selected,
-                      onSelected: (_) {
-                        manager.changeSource(source);
-                        if (_searchController.text.trim().isNotEmpty) {
-                          manager.performSearch(_searchController.text);
-                        }
-                      },
-                    ),
-                  );
-                }),
-              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (widget.isDesktop)
+          Row(
+            children: <Widget>[
+              Expanded(child: searchBar),
+              const SizedBox(width: 14),
+              sourceSelector,
+            ],
+          )
+        else ...<Widget>[
+          searchBar,
+          const SizedBox(height: 10),
+          sourceSelector,
+        ],
+        if (manager.searchHistory.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              Icon(
+                Icons.history_rounded,
+                size: 15,
+                color: cs.onSurfaceVariant,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: manager.searchHistory.map((term) {
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: InputChip(
+                          label: Text(
+                            term,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          backgroundColor: cs.surfaceContainerLowest,
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          onPressed: () {
+                            _searchController.text = term;
+                            manager.performSearch(term);
+                          },
+                          onDeleted: () =>
+                              manager.removeSearchHistoryItem(term),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: manager.clearSearchHistory,
+                child: const Text('清空', style: TextStyle(fontSize: 12)),
+              ),
             ],
           ),
-          if (!widget.isDesktop) ...<Widget>[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              children: SearchSource.values.map((source) {
-                return ChoiceChip(
-                  label: Text(source.displayName),
-                  selected: manager.selectedSource == source,
-                  onSelected: (_) {
-                    manager.changeSource(source);
-                    if (_searchController.text.trim().isNotEmpty) {
-                      manager.performSearch(_searchController.text);
-                    }
-                  },
-                );
-              }).toList(),
-            ),
-          ],
-          if (manager.searchHistory.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Text(
-                  '最近搜索:',
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: manager.searchHistory.map((term) {
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: InputChip(
-                            label: Text(term, style: const TextStyle(fontSize: 12)),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () {
-                              _searchController.text = term;
-                              manager.performSearch(term);
-                            },
-                            onDeleted: () =>
-                                manager.removeSearchHistoryItem(term),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                ),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    minimumSize: const Size(0, 30),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: manager.clearSearchHistory,
-                  child: const Text('清空', style: TextStyle(fontSize: 12)),
-                ),
-              ],
-            ),
-          ],
         ],
-      ),
+      ],
     );
   }
 
@@ -442,9 +449,9 @@ class _SearchPaneState extends State<SearchPane> {
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(
-        widget.isDesktop ? 16 : 4,
-        widget.isDesktop ? 14 : 4,
-        widget.isDesktop ? 16 : 4,
+        widget.isDesktop ? 16 : 2,
+        widget.isDesktop ? 14 : 2,
+        widget.isDesktop ? 16 : 2,
         widget.isDesktop ? 10 : 8,
       ),
       child: Row(
@@ -452,53 +459,27 @@ class _SearchPaneState extends State<SearchPane> {
           Text(
             '搜索结果',
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 13.5,
               fontWeight: FontWeight.w700,
               color: cs.onSurface,
             ),
           ),
           const Spacer(),
-          Text(
-            '${manager.searchResults.length} 条',
-            style: TextStyle(
-              fontSize: 12,
-              fontFamily: 'monospace',
-              color: cs.onSurfaceVariant,
-            ),
+          PillBadge(
+            text: '${manager.searchResults.length} 条',
+            backgroundColor: cs.surfaceContainerLow,
+            foregroundColor: cs.onSurfaceVariant,
+            isMono: true,
           ),
         ],
       ),
     );
 
     final listBody = manager.searchResults.isEmpty
-        ? Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: cs.surfaceContainerLow,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.video_library_outlined,
-                    size: 30,
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '请输入动漫关键词检索',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w500,
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
+        ? const EmptyStateView(
+            icon: Icons.movie_creation_outlined,
+            title: '探索与下载动漫',
+            subtitle: '输入关键词即可在 4K 影视与 acgbibi 双源高速检索',
           )
         : ListView.separated(
             padding: EdgeInsets.all(widget.isDesktop ? 12 : 0),
@@ -513,42 +494,50 @@ class _SearchPaneState extends State<SearchPane> {
                   : '?';
               return Material(
                 color: isSelected
-                    ? cs.primaryContainer.withValues(alpha: 0.6)
+                    ? cs.primaryContainer.withValues(alpha: 0.5)
                     : cs.surfaceContainerLowest,
                 borderRadius: BorderRadius.circular(14),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(14),
                   onTap: () => manager.selectCartoon(cartoon),
-                  child: Container(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 11,
+                      vertical: 12,
                     ),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
                         color: isSelected
                             ? cs.primary
-                            : cs.outlineVariant.withValues(alpha: 0.7),
+                            : cs.outlineVariant.withValues(alpha: 0.8),
                         width: isSelected ? 1.5 : 1,
                       ),
                     ),
                     child: Row(
                       children: <Widget>[
                         Container(
-                          width: 36,
-                          height: 36,
+                          width: 40,
+                          height: 40,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: badgeColor,
-                            borderRadius: BorderRadius.circular(10),
+                            gradient: LinearGradient(
+                              colors: <Color>[
+                                badgeColor,
+                                badgeColor.withValues(alpha: 0.78),
+                              ],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            borderRadius: BorderRadius.circular(11),
                           ),
                           child: Text(
                             initialChar,
                             style: const TextStyle(
                               color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 16,
                             ),
                           ),
                         ),
@@ -562,7 +551,7 @@ class _SearchPaneState extends State<SearchPane> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 14,
+                                  fontSize: 14.5,
                                   fontWeight: isSelected
                                       ? FontWeight.w700
                                       : FontWeight.w600,
@@ -571,7 +560,7 @@ class _SearchPaneState extends State<SearchPane> {
                                       : cs.onSurface,
                                 ),
                               ),
-                              const SizedBox(height: 2),
+                              const SizedBox(height: 3),
                               Text(
                                 cartoon.source.displayName,
                                 style: TextStyle(
@@ -585,8 +574,7 @@ class _SearchPaneState extends State<SearchPane> {
                         Icon(
                           Icons.chevron_right_rounded,
                           size: 20,
-                          color:
-                              isSelected ? cs.primary : cs.onSurfaceVariant,
+                          color: isSelected ? cs.primary : cs.onSurfaceVariant,
                         ),
                       ],
                     ),
@@ -606,17 +594,13 @@ class _SearchPaneState extends State<SearchPane> {
       );
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.7)),
-      ),
+    return DashboardSurfaceCard(
+      elevated: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           header,
-          Divider(height: 1, color: cs.outlineVariant),
+          const Divider(),
           Expanded(child: listBody),
         ],
       ),
@@ -629,28 +613,12 @@ class _SearchPaneState extends State<SearchPane> {
     final cartoon = manager.selectedCartoon;
 
     if (cartoon == null) {
-      return Container(
-        decoration: BoxDecoration(
-          color: cs.surfaceContainerLowest,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: cs.outlineVariant),
-        ),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(
-                Icons.movie_filter_outlined,
-                size: 52,
-                color: cs.onSurfaceVariant.withValues(alpha: 0.5),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '请在左侧检索并选择动漫',
-                style: TextStyle(color: cs.onSurfaceVariant),
-              ),
-            ],
-          ),
+      return const DashboardSurfaceCard(
+        elevated: true,
+        child: EmptyStateView(
+          icon: Icons.video_collection_outlined,
+          title: '选择一部动漫开始选集',
+          subtitle: '在左侧检索结果中点击动漫，即可查看画质与剧集列表',
         ),
       );
     }
@@ -668,180 +636,222 @@ class _SearchPaneState extends State<SearchPane> {
         .where((ep) => ep.seasonTitle == activeSeason)
         .toList();
 
-    return Container(
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: cs.outlineVariant),
-      ),
+    return DashboardSurfaceCard(
+      elevated: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Padding(
             padding: widget.isDesktop
                 ? const EdgeInsets.fromLTRB(24, 20, 24, 14)
-                : const EdgeInsets.fromLTRB(16, 14, 16, 12),
-            child: Row(
+                : const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        cartoon.title,
-                        style: (widget.isDesktop
-                                ? Theme.of(context).textTheme.headlineSmall
-                                : Theme.of(context).textTheme.titleLarge)
-                            ?.copyWith(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: <Widget>[
-                          PillBadge(
-                            text: cartoon.source.displayName,
-                            backgroundColor: cs.surfaceContainerLow,
-                            foregroundColor: cs.onSurfaceVariant,
-                          ),
-                          if (manager.isFetchingEpisodes) ...<Widget>[
-                            const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                            Text(
-                              '正在加载剧集...',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ] else ...<Widget>[
-                            PillBadge(
-                              text: '共 ${manager.episodes.length} 集',
-                              backgroundColor: cs.secondaryContainer,
-                              foregroundColor: cs.onSecondaryContainer,
-                            ),
-                            if (manager.selectedEpisodes.isNotEmpty)
-                              PillBadge(
-                                text: '已选 ${manager.selectedEpisodes.length} 集',
-                                backgroundColor: cs.primaryContainer,
-                                foregroundColor: cs.onPrimaryContainer,
-                              ),
-                          ],
-                        ],
-                      ),
-                    ],
+                Text(
+                  cartoon.title,
+                  style: (widget.isDesktop
+                          ? Theme.of(context).textTheme.headlineSmall
+                          : Theme.of(context).textTheme.titleLarge)
+                      ?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
                   ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    PillBadge(
+                      icon: Icons.dns_outlined,
+                      text: cartoon.source.displayName,
+                      backgroundColor: cs.surfaceContainerLow,
+                      foregroundColor: cs.onSurfaceVariant,
+                    ),
+                    if (manager.isFetchingEpisodes) ...<Widget>[
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      Text(
+                        '正在加载剧集...',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ] else ...<Widget>[
+                      PillBadge(
+                        icon: Icons.layers_outlined,
+                        text: '共 ${manager.episodes.length} 集',
+                        backgroundColor: cs.secondaryContainer,
+                        foregroundColor: cs.onSecondaryContainer,
+                      ),
+                      if (manager.selectedEpisodes.isNotEmpty)
+                        PillBadge(
+                          icon: Icons.check_circle_outline_rounded,
+                          text: '已选 ${manager.selectedEpisodes.length} 集',
+                          backgroundColor: cs.primaryContainer,
+                          foregroundColor: cs.onPrimaryContainer,
+                        ),
+                    ],
+                  ],
                 ),
               ],
             ),
           ),
-          Divider(height: 1, color: cs.outlineVariant),
+          const Divider(),
           Expanded(
             child: SingleChildScrollView(
-              padding: EdgeInsets.all(widget.isDesktop ? 20 : 14),
+              padding: EdgeInsets.all(widget.isDesktop ? 20 : 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: cs.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: cs.outlineVariant),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          '画质配置',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: cs.onSurfaceVariant,
-                          ),
+                  Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.hd_outlined,
+                        size: 16,
+                        color: cs.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '画质选择',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: cs.onSurfaceVariant,
                         ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: <Widget>[
-                            ChoiceChip(
-                              label: const Text('最高画质 (默认)'),
-                              selected: manager.selectedResolutionHeight == null,
-                              onSelected: (_) =>
-                                  manager.setSelectedResolutionHeight(null),
-                            ),
-                            if (manager.isFetchingResolutions)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 6,
-                                ),
-                                child: Text(
-                                  '解析画质选项中...',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              )
-                            else
-                              ...manager.resolutionOptions.map(
-                                (opt) => ChoiceChip(
-                                  label: Text(opt.label),
-                                  selected: manager.selectedResolutionHeight ==
-                                      opt.height,
-                                  onSelected: (_) =>
-                                      manager.setSelectedResolutionHeight(
-                                    opt.height,
-                                  ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      ChoiceChip(
+                        label: const Text('最高画质 (默认)'),
+                        selected: manager.selectedResolutionHeight == null,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) =>
+                            manager.setSelectedResolutionHeight(null),
+                      ),
+                      if (manager.isFetchingResolutions)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              const SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.8,
                                 ),
                               ),
-                          ],
+                              const SizedBox(width: 6),
+                              Text(
+                                '解析画质选项中...',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        ...manager.resolutionOptions.map(
+                          (opt) => ChoiceChip(
+                            label: Text(opt.label),
+                            selected:
+                                manager.selectedResolutionHeight == opt.height,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) =>
+                                manager.setSelectedResolutionHeight(
+                              opt.height,
+                            ),
+                          ),
                         ),
-                      ],
-                    ),
+                    ],
                   ),
                   const SizedBox(height: 18),
                   if (manager.episodes.isNotEmpty) ...<Widget>[
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                    Row(
                       children: <Widget>[
-                        ChoiceChip(
-                          label: const Text('单选'),
-                          selected: !_multiSelectMode,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (_) {
-                            setState(() => _multiSelectMode = false);
-                            if (manager.selectedEpisodes.length > 1) {
-                              final first = manager.selectedEpisodes.first;
-                              manager.deselectAllEpisodes();
-                              manager.toggleEpisodeSelection(first);
-                            }
-                          },
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: cs.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: cs.outlineVariant.withValues(alpha: 0.7),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              _modeSegment(
+                                context,
+                                label: '单选',
+                                selected: !_multiSelectMode,
+                                onTap: () {
+                                  setState(() => _multiSelectMode = false);
+                                  if (manager.selectedEpisodes.length > 1) {
+                                    final first =
+                                        manager.selectedEpisodes.first;
+                                    manager.deselectAllEpisodes();
+                                    manager.toggleEpisodeSelection(first);
+                                  }
+                                },
+                              ),
+                              _modeSegment(
+                                context,
+                                label: '多选',
+                                selected: _multiSelectMode,
+                                onTap: () =>
+                                    setState(() => _multiSelectMode = true),
+                              ),
+                            ],
+                          ),
                         ),
-                        ChoiceChip(
-                          label: const Text('多选'),
-                          selected: _multiSelectMode,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (_) =>
-                              setState(() => _multiSelectMode = true),
-                        ),
-                        FilledButton.tonal(
+                        const Spacer(),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            minimumSize: const Size(0, 34),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
                           onPressed: () {
                             setState(() => _multiSelectMode = true);
                             manager.selectAllEpisodes(seasonEps);
                           },
-                          child: const Text('全选'),
+                          child: const Text(
+                            '全选',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
                         ),
-                        OutlinedButton(
+                        const SizedBox(width: 2),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: cs.onSurfaceVariant,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            minimumSize: const Size(0, 34),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
                           onPressed: manager.deselectAllEpisodes,
                           child: const Text('清空'),
                         ),
@@ -861,10 +871,9 @@ class _SearchPaneState extends State<SearchPane> {
                               child: ChoiceChip(
                                 label: Text(label),
                                 selected: isCurrent,
+                                visualDensity: VisualDensity.compact,
                                 onSelected: (_) {
-                                  setState(() {
-                                    _selectedSeason = season;
-                                  });
+                                  setState(() => _selectedSeason = season);
                                   manager.updateResolutionOptionsForSeason(
                                     season,
                                   );
@@ -880,7 +889,7 @@ class _SearchPaneState extends State<SearchPane> {
                       builder: (context, epConstraints) {
                         const spacing = 8.0;
                         final itemWidth = widget.isDesktop
-                            ? 58.0
+                            ? 60.0
                             : ((epConstraints.maxWidth - spacing * 4) / 5)
                                 .clamp(52.0, 88.0);
                         return Wrap(
@@ -893,51 +902,66 @@ class _SearchPaneState extends State<SearchPane> {
                             final displayNum = i + 1;
                             return Tooltip(
                               message: ep.title,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: () {
-                                  if (_multiSelectMode) {
-                                    manager.toggleEpisodeSelection(ep.epNum);
-                                  } else {
-                                    final wasSelected = manager
-                                        .selectedEpisodes
-                                        .contains(ep.epNum);
-                                    manager.deselectAllEpisodes();
-                                    if (!wasSelected) {
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () {
+                                    if (_multiSelectMode) {
                                       manager.toggleEpisodeSelection(ep.epNum);
+                                    } else {
+                                      final wasSelected = manager
+                                          .selectedEpisodes
+                                          .contains(ep.epNum);
+                                      manager.deselectAllEpisodes();
+                                      if (!wasSelected) {
+                                        manager.toggleEpisodeSelection(
+                                          ep.epNum,
+                                        );
+                                      }
                                     }
-                                  }
-                                },
-                                child: Container(
-                                  width: itemWidth,
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                  ),
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: selected
-                                        ? cs.primary
-                                        : cs.surfaceContainerLow,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
+                                  },
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 140),
+                                    width: itemWidth,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 11,
+                                    ),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
                                       color: selected
                                           ? cs.primary
-                                          : cs.outlineVariant
-                                              .withValues(alpha: 0.7),
-                                      width: 1,
+                                          : cs.surfaceContainerLow,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: selected
+                                            ? cs.primary
+                                            : cs.outlineVariant
+                                                .withValues(alpha: 0.7),
+                                      ),
+                                      boxShadow: selected
+                                          ? <BoxShadow>[
+                                              BoxShadow(
+                                                color: cs.primary
+                                                    .withValues(alpha: 0.25),
+                                                blurRadius: 8,
+                                                offset: const Offset(0, 2),
+                                              ),
+                                            ]
+                                          : null,
                                     ),
-                                  ),
-                                  child: Text(
-                                    '$displayNum',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontFamily: 'monospace',
-                                      fontWeight: selected
-                                          ? FontWeight.bold
-                                          : FontWeight.w600,
-                                      color: selected
-                                          ? cs.onPrimary
-                                          : cs.onSurface,
+                                    child: Text(
+                                      '$displayNum',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontFamily: 'monospace',
+                                        fontWeight: selected
+                                            ? FontWeight.w700
+                                            : FontWeight.w600,
+                                        color: selected
+                                            ? cs.onPrimary
+                                            : cs.onSurface,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -953,7 +977,7 @@ class _SearchPaneState extends State<SearchPane> {
             ),
           ),
           if (manager.episodes.isNotEmpty) ...<Widget>[
-            Divider(height: 1, color: cs.outlineVariant),
+            const Divider(),
             Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: widget.isDesktop ? 24 : 16,
@@ -963,7 +987,11 @@ class _SearchPaneState extends State<SearchPane> {
                 children: <Widget>[
                   Text(
                     '已选 ${manager.selectedEpisodes.length} 集',
-                    style: TextStyle(color: cs.onSurfaceVariant),
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: cs.onSurfaceVariant,
+                    ),
                   ),
                   const Spacer(),
                   FilledButton.icon(
@@ -973,7 +1001,7 @@ class _SearchPaneState extends State<SearchPane> {
                             manager.startDownloads();
                             widget.onStartDownloadPressed();
                           },
-                    icon: const Icon(Icons.download),
+                    icon: const Icon(Icons.download_rounded, size: 18),
                     label: Text(
                       '开始下载 (${manager.selectedEpisodes.length})',
                     ),
@@ -983,6 +1011,39 @@ class _SearchPaneState extends State<SearchPane> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _modeSegment(
+    BuildContext context, {
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: selected ? cs.surfaceContainerLowest : Colors.transparent,
+      borderRadius: BorderRadius.circular(7),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(7),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            boxShadow: selected ? AppTheme.softShadow(context) : null,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? cs.primary : cs.onSurfaceVariant,
+            ),
+          ),
+        ),
       ),
     );
   }

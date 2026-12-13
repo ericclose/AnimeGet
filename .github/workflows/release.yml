@@ -197,6 +197,7 @@ jobs:
           RPM_TOP="${PWD}/build/rpmbuild"
           mkdir -p "${RPM_TOP}"/{BUILD,RPMS,SOURCES,SPECS,SRPMS} dist
           cp -r "build/linux/${FLUTTER_ARCH}/release/bundle" "${RPM_TOP}/SOURCES/bundle"
+          cp "assets/icon/app_icon.png" "${RPM_TOP}/SOURCES/anime_get.png"
 
           cat > "${RPM_TOP}/SPECS/anime_get.spec" <<EOF
           %global debug_package %{nil}
@@ -217,12 +218,15 @@ jobs:
           cp -a %{_sourcedir}/bundle/* %{buildroot}/opt/anime_get/
           mkdir -p %{buildroot}/usr/bin
           ln -s /opt/anime_get/anime_get %{buildroot}/usr/bin/anime_get
+          mkdir -p %{buildroot}/usr/share/icons/hicolor/512x512/apps
+          install -m 644 %{_sourcedir}/anime_get.png %{buildroot}/usr/share/icons/hicolor/512x512/apps/anime_get.png
           mkdir -p %{buildroot}/usr/share/applications
           cat > %{buildroot}/usr/share/applications/anime_get.desktop <<DESKTOP
           [Desktop Entry]
           Name=AnimeGet
           Comment=Cross-platform Anime Downloader
           Exec=/opt/anime_get/anime_get
+          Icon=anime_get
           Type=Application
           Categories=AudioVideo;Network;
           Terminal=false
@@ -231,6 +235,7 @@ jobs:
           %files
           /opt/anime_get
           /usr/bin/anime_get
+          /usr/share/icons/hicolor/512x512/apps/anime_get.png
           /usr/share/applications/anime_get.desktop
           EOF
 
@@ -306,7 +311,7 @@ jobs:
         run: ls -lh release-assets
 
       - name: Create GitHub Latest Release
-        uses: softprops/action-gh-release@v3.0.4
+        uses: softprops/action-gh-release@v3.0.6
         with:
           make_latest: true
           generate_release_notes: true

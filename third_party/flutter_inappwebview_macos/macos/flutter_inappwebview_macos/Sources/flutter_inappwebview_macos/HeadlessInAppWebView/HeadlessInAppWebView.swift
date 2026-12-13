@@ -1,3 +1,4 @@
+import AppKit
 //
 //  HeadlessInAppWebView.swift
 //  flutter_inappwebview

@@ -6,6 +6,7 @@ import '../services/download_manager.dart';
 import 'search_view.dart';
 import 'settings_view.dart';
 import 'tasks_view.dart';
+import 'theme.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key, required this.manager});
@@ -61,6 +62,13 @@ class _HomeShellState extends State<HomeShell> {
     SystemNavigator.pop();
   }
 
+  void _jumpToTasks() {
+    setState(() {
+      _selectedIndex = 1;
+      _showMobileTaskDetail = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -74,21 +82,28 @@ class _HomeShellState extends State<HomeShell> {
         final isDesktop = constraints.maxWidth >= 900;
 
         final bodyContent = AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
+          duration: const Duration(milliseconds: 220),
           switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) {
+            return FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.015),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+            );
+          },
           child: KeyedSubtree(
             key: ValueKey<int>(_selectedIndex),
             child: switch (_selectedIndex) {
               0 => SearchPane(
                   manager: manager,
                   isDesktop: isDesktop,
-                  onStartDownloadPressed: () {
-                    setState(() {
-                      _selectedIndex = 1;
-                      _showMobileTaskDetail = false;
-                    });
-                  },
+                  onStartDownloadPressed: _jumpToTasks,
                 ),
               1 => TasksPane(
                   manager: manager,
@@ -109,7 +124,7 @@ class _HomeShellState extends State<HomeShell> {
             ? Scaffold(
                 body: Column(
                   children: <Widget>[
-                    _buildTopAppBar(context, activeOrQueuedCount),
+                    _buildDesktopTopBar(context, activeOrQueuedCount),
                     Expanded(child: bodyContent),
                   ],
                 ),
@@ -119,100 +134,95 @@ class _HomeShellState extends State<HomeShell> {
                   backgroundColor: cs.surface,
                   elevation: 0,
                   scrolledUnderElevation: 0,
+                  toolbarHeight: 58,
                   shape: Border(
                     bottom: BorderSide(
-                      color: cs.outlineVariant.withValues(alpha: 0.55),
+                      color: cs.outlineVariant.withValues(alpha: 0.7),
                     ),
                   ),
                   title: Row(
                     children: <Widget>[
-                      _brandIcon(context, size: 30),
+                      _brandIcon(context, size: 32),
                       const SizedBox(width: 10),
-                      const Text(
+                      Text(
                         'AnimeGet',
                         style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.3,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.5,
+                          color: cs.onSurface,
                         ),
                       ),
                     ],
                   ),
                   actions: <Widget>[
                     if (activeOrQueuedCount > 0)
-                      Container(
-                        margin: const EdgeInsets.only(right: 4),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: cs.surfaceContainerLowest,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: cs.outlineVariant),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Icon(
-                              Icons.arrow_downward,
-                              size: 12,
-                              color: cs.primary,
-                            ),
-                            const SizedBox(width: 3),
-                            Text(
-                              manager.currentDownloadSpeedString,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontFamily: 'monospace',
-                                fontWeight: FontWeight.w600,
-                                color: cs.onSurface,
-                              ),
-                            ),
-                          ],
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: _buildSpeedCapsule(
+                          context,
+                          isActive: true,
+                          compact: true,
+                          onTap: _jumpToTasks,
                         ),
                       ),
                     IconButton(
-                      icon: Icon(_themeModeIcon(manager.themeMode)),
+                      icon: Icon(
+                        _themeModeIcon(manager.themeMode),
+                        size: 21,
+                        color: cs.onSurfaceVariant,
+                      ),
                       tooltip: _themeModeTooltip(manager.themeMode),
                       onPressed: manager.cycleThemeMode,
                     ),
+                    const SizedBox(width: 4),
                   ],
                 ),
                 body: bodyContent,
-                bottomNavigationBar: NavigationBar(
-                  selectedIndex: _selectedIndex,
-                  onDestinationSelected: (idx) => setState(() {
-                    _selectedIndex = idx;
-                    if (idx != 1) {
-                      _showMobileTaskDetail = false;
-                    }
-                  }),
-                  destinations: <NavigationDestination>[
-                    const NavigationDestination(
-                      icon: Icon(Icons.search),
-                      label: '搜索',
+                bottomNavigationBar: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                        color: cs.outlineVariant.withValues(alpha: 0.8),
+                      ),
                     ),
-                    NavigationDestination(
-                      icon: activeOrQueuedCount > 0
-                          ? Badge.count(
-                              count: activeOrQueuedCount,
-                              child: const Icon(Icons.download_outlined),
-                            )
-                          : const Icon(Icons.download_outlined),
-                      selectedIcon: activeOrQueuedCount > 0
-                          ? Badge.count(
-                              count: activeOrQueuedCount,
-                              child: const Icon(Icons.download),
-                            )
-                          : const Icon(Icons.download),
-                      label: '任务',
-                    ),
-                    const NavigationDestination(
-                      icon: Icon(Icons.settings_outlined),
-                      selectedIcon: Icon(Icons.settings),
-                      label: '设置',
-                    ),
-                  ],
+                  ),
+                  child: NavigationBar(
+                    selectedIndex: _selectedIndex,
+                    onDestinationSelected: (idx) => setState(() {
+                      _selectedIndex = idx;
+                      if (idx != 1) {
+                        _showMobileTaskDetail = false;
+                      }
+                    }),
+                    destinations: <NavigationDestination>[
+                      const NavigationDestination(
+                        icon: Icon(Icons.search_rounded),
+                        selectedIcon: Icon(Icons.search_rounded),
+                        label: '搜索',
+                      ),
+                      NavigationDestination(
+                        icon: activeOrQueuedCount > 0
+                            ? Badge.count(
+                                count: activeOrQueuedCount,
+                                child: const Icon(Icons.downloading_rounded),
+                              )
+                            : const Icon(Icons.downloading_rounded),
+                        selectedIcon: activeOrQueuedCount > 0
+                            ? Badge.count(
+                                count: activeOrQueuedCount,
+                                child: const Icon(Icons.download_done_rounded),
+                              )
+                            : const Icon(Icons.download_done_rounded),
+                        label: '任务',
+                      ),
+                      const NavigationDestination(
+                        icon: Icon(Icons.tune_rounded),
+                        selectedIcon: Icon(Icons.tune_rounded),
+                        label: '设置',
+                      ),
+                    ],
+                  ),
                 ),
               );
 
@@ -228,28 +238,88 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  Widget _brandIcon(BuildContext context, {double size = 40}) {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
+  Widget _brandIcon(BuildContext context, {double size = 36}) {
+    return SizedBox(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: <Color>[cs.primary, cs.tertiary],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Icon(
-        Icons.download_for_offline_rounded,
-        size: size * 0.56,
-        color: Colors.white,
+      child: Image.asset(
+        'assets/icon/app_icon.png',
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.medium,
       ),
     );
   }
 
-  Widget _buildTopAppBar(BuildContext context, int activeOrQueuedCount) {
+  Widget _buildSpeedCapsule(
+    BuildContext context, {
+    required bool isActive,
+    required bool compact,
+    required VoidCallback onTap,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final success = AppTheme.successColor(context);
+    return Material(
+      color: isActive
+          ? cs.primaryContainer.withValues(alpha: 0.65)
+          : cs.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          height: compact ? 32 : 36,
+          constraints: BoxConstraints(minWidth: compact ? 84 : 122),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: isActive
+                  ? cs.primary.withValues(alpha: 0.35)
+                  : cs.outlineVariant.withValues(alpha: 0.8),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: isActive ? success : cs.outline,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.arrow_downward_rounded,
+                size: compact ? 12 : 13,
+                color: isActive ? cs.primary : cs.onSurfaceVariant,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                widget.manager.currentDownloadSpeedString,
+                maxLines: 1,
+                overflow: TextOverflow.clip,
+                style: TextStyle(
+                  fontSize: compact ? 11 : 12,
+                  fontFamily: 'monospace',
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                  fontWeight: FontWeight.w700,
+                  color: isActive ? cs.onPrimaryContainer : cs.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopTopBar(BuildContext context, int activeOrQueuedCount) {
     final cs = Theme.of(context).colorScheme;
     final manager = widget.manager;
 
@@ -257,105 +327,86 @@ class _HomeShellState extends State<HomeShell> {
       height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 24),
       decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
+        color: cs.surfaceContainerLowest,
         border: Border(
-          bottom: BorderSide(color: cs.outlineVariant),
+          bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.85)),
         ),
       ),
       child: Row(
         children: <Widget>[
-          _brandIcon(context),
+          _brandIcon(context, size: 36),
           const SizedBox(width: 12),
           Text(
             'AnimeGet',
             style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.3,
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.5,
               color: cs.onSurface,
             ),
           ),
           const Spacer(),
-          _navPill(
-            context,
-            index: 0,
-            icon: Icons.search,
-            label: '搜索与选集',
-          ),
-          const SizedBox(width: 8),
-          _navPill(
-            context,
-            index: 1,
-            icon: Icons.download_outlined,
-            label: '下载任务',
-            badgeCount: activeOrQueuedCount,
-          ),
-          const SizedBox(width: 8),
-          _navPill(
-            context,
-            index: 2,
-            icon: Icons.settings_outlined,
-            label: '系统设置',
-          ),
-          const SizedBox(width: 16),
           Container(
-            width: 124,
-            height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
-              color: cs.surfaceContainerLowest,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: cs.outlineVariant),
+              color: cs.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: cs.outlineVariant.withValues(alpha: 0.7),
+              ),
             ),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: const BoxDecoration(
-                    color: Colors.green,
-                    shape: BoxShape.circle,
-                  ),
+                _navSegment(
+                  context,
+                  index: 0,
+                  icon: Icons.search_rounded,
+                  label: '搜索与选集',
                 ),
-                const SizedBox(width: 6),
-                Icon(Icons.arrow_downward, size: 13, color: cs.primary),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(
-                    manager.currentDownloadSpeedString,
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    overflow: TextOverflow.clip,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontFamily: 'monospace',
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
-                      fontWeight: FontWeight.w600,
-                      color: cs.onSurface,
-                    ),
-                  ),
+                const SizedBox(width: 2),
+                _navSegment(
+                  context,
+                  index: 1,
+                  icon: Icons.downloading_rounded,
+                  label: '下载任务',
+                  badgeCount: activeOrQueuedCount,
+                ),
+                const SizedBox(width: 2),
+                _navSegment(
+                  context,
+                  index: 2,
+                  icon: Icons.tune_rounded,
+                  label: '系统设置',
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
+          const Spacer(),
+          _buildSpeedCapsule(
+            context,
+            isActive: activeOrQueuedCount > 0,
+            compact: false,
+            onTap: _jumpToTasks,
+          ),
+          const SizedBox(width: 10),
           Container(
-            width: 40,
-            height: 40,
+            width: 36,
+            height: 36,
             decoration: BoxDecoration(
-              color: cs.surfaceContainer,
+              color: cs.surfaceContainerLow,
               shape: BoxShape.circle,
-              border: Border.all(color: cs.outlineVariant),
+              border: Border.all(
+                color: cs.outlineVariant.withValues(alpha: 0.8),
+              ),
             ),
             child: IconButton(
               padding: EdgeInsets.zero,
               tooltip: _themeModeTooltip(manager.themeMode),
               icon: Icon(
                 _themeModeIcon(manager.themeMode),
-                size: 19,
-                color: cs.onSurface,
+                size: 18,
+                color: cs.onSurfaceVariant,
               ),
               onPressed: manager.cycleThemeMode,
             ),
@@ -381,7 +432,7 @@ class _HomeShellState extends State<HomeShell> {
     };
   }
 
-  Widget _navPill(
+  Widget _navSegment(
     BuildContext context, {
     required int index,
     required IconData icon,
@@ -390,56 +441,61 @@ class _HomeShellState extends State<HomeShell> {
   }) {
     final cs = Theme.of(context).colorScheme;
     final selected = _selectedIndex == index;
-    return InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: () => setState(() => _selectedIndex = index),
-      child: Container(
-        height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: selected ? cs.primaryContainer : cs.surfaceContainer,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: selected ? cs.primary : cs.outlineVariant,
+    return Material(
+      color: selected ? cs.surfaceContainerLowest : Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => setState(() => _selectedIndex = index),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: selected ? AppTheme.softShadow(context) : null,
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(
-              icon,
-              size: 17,
-              color: selected ? cs.onPrimaryContainer : cs.onSurfaceVariant,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? cs.onPrimaryContainer : cs.onSurface,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                icon,
+                size: 16,
+                color: selected ? cs.primary : cs.onSurfaceVariant,
               ),
-            ),
-            if (badgeCount > 0) ...<Widget>[
               const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(
-                  color: cs.primary,
-                  borderRadius: BorderRadius.circular(999),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? cs.onSurface : cs.onSurfaceVariant,
                 ),
-                child: Text(
-                  '$badgeCount',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontFamily: 'monospace',
-                    fontWeight: FontWeight.bold,
-                    color: cs.onPrimary,
+              ),
+              if (badgeCount > 0) ...<Widget>[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cs.primary,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$badgeCount',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontFamily: 'monospace',
+                      fontWeight: FontWeight.bold,
+                      color: cs.onPrimary,
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

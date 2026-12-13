@@ -26,166 +26,67 @@ class VideoUrlResolver {
   final Dio _dio;
   final Map<String, _CachedUrl> _resolvedCache = <String, _CachedUrl>{};
 
-  static final encrypt.Key _v2PlayerKey =
-      encrypt.Key.fromUtf8('ABABEF777999CCCD');
-
-  static final RegExp _playDataRegex = RegExp(
-    r'''playData\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)''',
+  static final encrypt.Key _v2PlayerKey = encrypt.Key.fromUtf8('ABABEF777999CCCD');
+  static final encrypt.Encrypter _v2Encrypter = encrypt.Encrypter(
+    encrypt.AES(_v2PlayerKey, mode: encrypt.AESMode.cbc, padding: 'PKCS7'),
   );
-
+  static final RegExp _playDataRegex =
+      RegExp(r'''playData\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)''');
+  static final RegExp _playerUrlRegex = RegExp(r'"url"\s*:\s*"([^"]+)"');
   static final RegExp _mediaUrlRegex = RegExp(
     r'''https?://[^\s"'<>\\]+\.(?:m3u8|mp4|flv|mkv|webm|m4v)(?:\?[^\s"'<>\\]*)?''',
     caseSensitive: false,
   );
+  static final RegExp _hlsLoadSourceRegex =
+      RegExp(r'''loadSource\s*\(\s*['"](https?://[^'"]+)['"]\s*\)''', caseSensitive: false);
+  static final RegExp _artplayerUrlRegex =
+      RegExp(r'''url\s*:\s*['"](https?://[^'"]+)['"]''', caseSensitive: false);
 
-  static final RegExp _hlsLoadSourceRegex = RegExp(
-    r'''loadSource\s*\(\s*['"](https?://[^'"]+)['"]\s*\)''',
-    caseSensitive: false,
-  );
+  static const List<String> _blockedExtensions = <String>[
+    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.ico', '.bmp',
+    '.css', '.js', '.html', '.htm', '.json',
+  ];
 
-  static final RegExp _artplayerUrlRegex = RegExp(
-    r'''url\s*:\s*['"](https?://[^'"]+)['"]''',
-    caseSensitive: false,
-  );
+  static const MethodChannel _linuxWebViewChannel = MethodChannel('com.animeget/linux_webview');
 
   static const String _hookScriptSource = r'''
-(function() {
-  window.capturedVideoUrl = null;
-
-  function isCandidateVideoUrl(url) {
-    if (!url || typeof url !== 'string') return false;
-    if (!url.startsWith('http://') && !url.startsWith('https://')) return false;
-    const cleanUrl = url.split('?')[0].toLowerCase();
-    if (/\.(jpg|jpeg|png|gif|webp|svg|ico|bmp|css|js|woff|woff2|ttf|eot)$/i.test(cleanUrl)) {
-      return false;
-    }
-    if (cleanUrl.includes('douyin.com/note') || cleanUrl.includes('bilibili.com/read') || cleanUrl.includes('weibo.com')) {
-      return false;
-    }
-    if (cleanUrl.includes('/danmuku') || cleanUrl.includes('/danmaku') || cleanUrl.includes('google-analytics') || cleanUrl.includes('googletagmanager')) {
-      return false;
-    }
-    return true;
+(function(){
+  window.capturedVideoUrl=null;
+  function ok(u){
+    if(!u||typeof u!=='string'||(!u.startsWith('http://')&&!u.startsWith('https://')))return false;
+    var c=u.split('?')[0].toLowerCase();
+    if(/\.(jpg|jpeg|png|gif|webp|svg|ico|bmp|css|js|woff|woff2|ttf|eot)$/i.test(c))return false;
+    return !/(douyin\.com\/note|bilibili\.com\/read|weibo\.com|\/danm[au]ku|google-analytics|googletagmanager)/.test(c);
   }
-
-  function notifyNative(url, source) {
-    if (!isCandidateVideoUrl(url)) return;
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler('videoCaptured', JSON.stringify({ url: url, source: source }));
-    } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.videoCaptured) {
-      window.webkit.messageHandlers.videoCaptured.postMessage(JSON.stringify({ url: url, source: source }));
-    }
+  function send(u,s){
+    if(!ok(u))return;
+    var p=JSON.stringify({url:u,source:s});
+    if(window.flutter_inappwebview&&window.flutter_inappwebview.callHandler)window.flutter_inappwebview.callHandler('videoCaptured',p);
+    else if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.videoCaptured)window.webkit.messageHandlers.videoCaptured.postMessage(p);
   }
-
-  const originalSrcDescriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
-  if (originalSrcDescriptor) {
-    Object.defineProperty(HTMLMediaElement.prototype, 'src', {
-      get() { return originalSrcDescriptor.get.call(this); },
-      set(val) {
-        if (isCandidateVideoUrl(val)) {
-          notifyNative(val, 'HTMLMediaElement.src[' + (this.tagName || '') + ']');
-        }
-        originalSrcDescriptor.set.call(this, val);
-      },
-      configurable: true
-    });
-  }
-
-  const originalSetAttribute = Element.prototype.setAttribute;
-  Element.prototype.setAttribute = function(name, value) {
-    if (name === 'src' && value) {
-      const tag = (this.tagName || '').toLowerCase();
-      if ((tag === 'video' || tag === 'source') && isCandidateVideoUrl(value)) {
-        notifyNative(value, 'setAttribute[' + tag + ']');
-      }
-    }
-    return originalSetAttribute.apply(this, arguments);
-  };
-
-  function wrapHls(val) {
-    if (!val || !val.prototype || val.prototype._hooked) return val;
-    val.prototype._hooked = true;
-    const originalLoadSource = val.prototype.loadSource;
-    val.prototype.loadSource = function(src) {
-      if (src && isCandidateVideoUrl(src)) {
-        notifyNative(src, 'Hls.loadSource');
-      }
-      return originalLoadSource.apply(this, arguments);
-    };
-    return val;
-  }
-
-  if (window.Hls) {
-    wrapHls(window.Hls);
-  }
-  let currentHls = window.Hls;
-  Object.defineProperty(window, 'Hls', {
-    get() { return currentHls; },
-    set(val) {
-      currentHls = wrapHls(val);
-    },
-    configurable: true
-  });
-
-  function wrapArtplayer(fn) {
-    if (!fn || fn._hooked) return fn;
-    const wrapper = function(options) {
-      if (options && options.url && typeof options.url === 'string') {
-        if (isCandidateVideoUrl(options.url)) {
-          notifyNative(options.url, 'Artplayer.options.url');
-        }
-      }
-      return new fn(options);
-    };
-    wrapper.prototype = fn.prototype;
-    wrapper._hooked = true;
-    try {
-      for (const key of Object.getOwnPropertyNames(fn)) {
-        wrapper[key] = fn[key];
-      }
-    } catch(e) {}
-    return wrapper;
-  }
-
-  if (window.Artplayer) {
-    window.Artplayer = wrapArtplayer(window.Artplayer);
-  }
-  let currentArtplayer = window.Artplayer;
-  Object.defineProperty(window, 'Artplayer', {
-    get() { return currentArtplayer; },
-    set(val) {
-      currentArtplayer = wrapArtplayer(val);
-    },
-    configurable: true
-  });
-
-  setInterval(function() {
-    if (window.capturedVideoUrl) return;
-    if (window.art && window.art.url && typeof window.art.url === 'string') {
-      if (isCandidateVideoUrl(window.art.url)) {
-        notifyNative(window.art.url, 'window.art.url');
-      }
-    }
-  }, 200);
+  var d=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'src');
+  if(d)Object.defineProperty(HTMLMediaElement.prototype,'src',{get:function(){return d.get.call(this);},set:function(v){if(ok(v))send(v,'HTMLMediaElement.src');d.set.call(this,v);},configurable:true});
+  var sa=Element.prototype.setAttribute;
+  Element.prototype.setAttribute=function(n,v){if(n==='src'&&v){var t=(this.tagName||'').toLowerCase();if((t==='video'||t==='source')&&ok(v))send(v,'setAttribute');}return sa.apply(this,arguments);};
+  function wh(v){if(!v||!v.prototype||v.prototype._h)return v;v.prototype._h=1;var o=v.prototype.loadSource;v.prototype.loadSource=function(s){if(ok(s))send(s,'Hls.loadSource');return o.apply(this,arguments);};return v;}
+  var ch=wh(window.Hls);Object.defineProperty(window,'Hls',{get:function(){return ch;},set:function(v){ch=wh(v);},configurable:true});
+  function wa(f){if(!f||f._h)return f;var w=function(o){if(o&&typeof o.url==='string'&&ok(o.url))send(o.url,'Artplayer');return new f(o);};w.prototype=f.prototype;w._h=1;try{Object.getOwnPropertyNames(f).forEach(function(k){w[k]=f[k];});}catch(e){}return w;}
+  var ca=wa(window.Artplayer);Object.defineProperty(window,'Artplayer',{get:function(){return ca;},set:function(v){ca=wa(v);},configurable:true});
+  setInterval(function(){if(!window.capturedVideoUrl&&window.art&&typeof window.art.url==='string'&&ok(window.art.url))send(window.art.url,'window.art.url');},200);
 })();
 ''';
 
+  /// Strict AES-128-CBC decryption for v2player; requires exact 32-char hex IV.
   String? decryptV2Player(String cipherBase64, String ivHex) {
+    if (ivHex.length != 32) return null;
     try {
-      final ivBytes = <int>[];
-      for (var i = 0; i + 1 < ivHex.length; i += 2) {
-        final byte = int.tryParse(ivHex.substring(i, i + 2), radix: 16);
-        if (byte != null) {
-          ivBytes.add(byte);
-        }
+      final ivBytes = Uint8List(16);
+      for (var i = 0; i < 16; i++) {
+        final byte = int.tryParse(ivHex.substring(i * 2, i * 2 + 2), radix: 16);
+        if (byte == null) return null;
+        ivBytes[i] = byte;
       }
-      if (ivBytes.length != 16) return null;
-
-      final iv = encrypt.IV(Uint8List.fromList(ivBytes));
-      final encrypter = encrypt.Encrypter(
-        encrypt.AES(_v2PlayerKey, mode: encrypt.AESMode.cbc, padding: 'PKCS7'),
-      );
-      return encrypter.decrypt64(cipherBase64, iv: iv);
+      return _v2Encrypter.decrypt64(cipherBase64, iv: encrypt.IV(ivBytes));
     } catch (_) {
       return null;
     }
@@ -194,7 +95,7 @@ class VideoUrlResolver {
   Future<String?> _resolveV2Player(String iframeUrl) async {
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        final response = await _dio.get<String>(
+        final res = await _dio.get<String>(
           iframeUrl,
           options: Options(
             responseType: ResponseType.plain,
@@ -205,21 +106,14 @@ class VideoUrlResolver {
             },
           ),
         );
-        final html = response.data;
+        final html = res.data;
         if (html == null || html.isEmpty) continue;
-
-        final match = _playDataRegex.firstMatch(html);
-        if (match != null && match.groupCount >= 2) {
-          final cipherBase64 = match.group(1)!;
-          final ivHex = match.group(2)!;
-          final decrypted = decryptV2Player(cipherBase64, ivHex);
-          if (decrypted != null && decrypted.isNotEmpty) {
-            return decrypted;
-          }
+        final m = _playDataRegex.firstMatch(html);
+        if (m != null) {
+          final decrypted = decryptV2Player(m.group(1)!, m.group(2)!);
+          if (decrypted != null && decrypted.isNotEmpty) return decrypted;
         }
-      } catch (_) {
-        // Retry once
-      }
+      } catch (_) {}
     }
     return null;
   }
@@ -232,30 +126,12 @@ class VideoUrlResolver {
 
     final lower = urlStr.toLowerCase();
     final cleanPath = uri.path.toLowerCase();
-
-    const blockedExtensions = <String>[
-      '.jpg',
-      '.jpeg',
-      '.png',
-      '.gif',
-      '.webp',
-      '.svg',
-      '.ico',
-      '.bmp',
-      '.css',
-      '.js',
-      '.html',
-      '.htm',
-      '.json',
-    ];
-    for (final ext in blockedExtensions) {
-      if (cleanPath.endsWith(ext) &&
-          !lower.contains('.m3u8') &&
-          !lower.contains('/m3u8/')) {
-        return false;
+    final hasM3u8 = lower.contains('.m3u8') || lower.contains('/m3u8/');
+    if (!hasM3u8) {
+      for (var i = 0; i < _blockedExtensions.length; i++) {
+        if (cleanPath.endsWith(_blockedExtensions[i])) return false;
       }
     }
-
     if (lower.contains('douyin.com/note') ||
         lower.contains('bilibili.com/read') ||
         lower.contains('/danmuku') ||
@@ -263,99 +139,68 @@ class VideoUrlResolver {
         lower.contains('google-analytics')) {
       return false;
     }
-
-    if (lower.contains('.m3u8') ||
-        lower.contains('/m3u8/') ||
-        lower.contains('playlist.m3u8') ||
+    return hasM3u8 ||
         lower.contains('.mp4') ||
         lower.contains('.flv') ||
         lower.contains('.mkv') ||
         lower.contains('.ts') ||
         lower.contains('.webm') ||
-        lower.contains('.m4v')) {
-      return true;
-    }
-
-    if (lower.contains('video') ||
+        lower.contains('.m4v') ||
+        lower.contains('video') ||
         lower.contains('stream') ||
-        lower.contains('player')) {
-      return true;
-    }
-
-    return false;
+        lower.contains('player');
   }
 
   Future<String?> resolve(String iframeUrl, {int depth = 0}) async {
     final cached = _resolvedCache[iframeUrl];
-    if (cached != null &&
-        DateTime.now().difference(cached.timestamp).inSeconds < 300) {
+    if (cached != null && DateTime.now().difference(cached.timestamp).inSeconds < 300) {
       return cached.url;
     }
-
     final uri = Uri.tryParse(iframeUrl);
     if (uri == null) return null;
 
-    // 1. Direct extraction from query parameters (`v=...`)
+    String? cache(String? url) {
+      if (url != null && url.isNotEmpty) _resolvedCache[iframeUrl] = _CachedUrl(url, DateTime.now());
+      return url;
+    }
+
     final directV = uri.queryParameters['v'];
-    if (directV != null && directV.isNotEmpty && isLikelyVideoUrl(directV)) {
-      _resolvedCache[iframeUrl] = _CachedUrl(directV, DateTime.now());
-      return directV;
-    }
+    if (directV != null && directV.isNotEmpty && isLikelyVideoUrl(directV)) return cache(directV);
 
-    // 2. Fast direct resolution for v2player iframes via AES-128-CBC decryption
     if (iframeUrl.contains('v2player')) {
-      final directUrl = await _resolveV2Player(iframeUrl);
-      if (directUrl != null && directUrl.isNotEmpty) {
-        _resolvedCache[iframeUrl] = _CachedUrl(directUrl, DateTime.now());
-        return directUrl;
+      final v2 = await _resolveV2Player(iframeUrl);
+      if (v2 != null && v2.isNotEmpty) return cache(v2);
+    }
+
+    final httpUrl = await _resolveViaHttp(iframeUrl, uri, depth: depth);
+    if (httpUrl != null) return cache(httpUrl);
+
+    if (depth == 0 && !kIsWeb) {
+      if (Platform.isAndroid || Platform.isMacOS || Platform.isWindows) {
+        return cache(await _resolveViaHeadlessWebView(iframeUrl));
       }
+      if (Platform.isLinux) return cache(await _resolveViaLinuxWebKitGtk(iframeUrl));
     }
-
-    // 3. Pure-HTTP HTML/Script extraction
-    final httpExtracted = await _resolveViaHttp(iframeUrl, uri, depth: depth);
-    if (httpExtracted != null) {
-      _resolvedCache[iframeUrl] = _CachedUrl(httpExtracted, DateTime.now());
-      return httpExtracted;
-    }
-
-    // 4. WebView JS Hook fallback (Android / macOS / Windows / Fedora Linux WebKitGTK)
-    if (depth == 0) {
-      if (_supportsInAppWebView()) {
-        final webViewResolved =
-            await _resolveViaHeadlessWebView(iframeUrl, uri);
-        if (webViewResolved != null && webViewResolved.isNotEmpty) {
-          _resolvedCache[iframeUrl] =
-              _CachedUrl(webViewResolved, DateTime.now());
-          return webViewResolved;
-        }
-      } else if (!kIsWeb && Platform.isLinux) {
-        final linuxResolved = await _resolveViaLinuxWebKitGtk(iframeUrl);
-        if (linuxResolved != null && linuxResolved.isNotEmpty) {
-          _resolvedCache[iframeUrl] =
-              _CachedUrl(linuxResolved, DateTime.now());
-          return linuxResolved;
-        }
-      }
-    }
-
     return null;
   }
 
-  /// Determines the appropriate HTTP Referer for a target player or media URL.
   static String refererForUrl(String url, {SearchSource? source}) {
-    final uri = Uri.tryParse(url);
-    final host = uri?.host.toLowerCase() ?? '';
-    if (source == SearchSource.acgbibi ||
-        host.contains('acgbibi.com') ||
-        host.contains('v2player.top') ||
-        url.contains('v2player')) {
-      return 'https://www.acgbibi.com/';
-    }
-    return 'https://www.4kvms.com/';
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    return (source == SearchSource.acgbibi ||
+            host.contains('acgbibi.com') ||
+            host.contains('v2player.top') ||
+            url.contains('v2player'))
+        ? 'https://www.acgbibi.com/'
+        : 'https://www.4kvms.com/';
   }
 
-  static const MethodChannel _linuxWebViewChannel =
-      MethodChannel('com.animeget/linux_webview');
+  String? _extractCapturedUrl(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return decoded['url']?.toString();
+    } catch (_) {}
+    return raw;
+  }
 
   Future<String?> _resolveViaLinuxWebKitGtk(String iframeUrl) async {
     try {
@@ -370,39 +215,16 @@ class VideoUrlResolver {
         },
       );
       if (raw == null || raw.isEmpty) return null;
-      String? candidateUrl;
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) {
-          candidateUrl = decoded['url']?.toString();
-        }
-      } catch (_) {
-        candidateUrl = raw;
-      }
-      if (candidateUrl != null && isLikelyVideoUrl(candidateUrl)) {
-        return candidateUrl;
-      }
+      final candidate = _extractCapturedUrl(raw);
+      return (candidate != null && isLikelyVideoUrl(candidate)) ? candidate : null;
     } catch (_) {
-      // WebKitGTK channel unavailable or failed
+      return null;
     }
-    return null;
   }
 
-  bool _supportsInAppWebView() {
-    if (kIsWeb) return false;
-    return Platform.isAndroid || Platform.isMacOS || Platform.isWindows;
-  }
-
-  Future<String?> _resolveViaHttp(
-    String iframeUrl,
-    Uri uri, {
-    required int depth,
-  }) async {
+  Future<String?> _resolveViaHttp(String iframeUrl, Uri uri, {required int depth}) async {
     if (depth >= 2) return null;
-
     try {
-      final referer = refererForUrl(iframeUrl);
-
       final response = await _dio.get<String>(
         iframeUrl,
         options: Options(
@@ -410,7 +232,7 @@ class VideoUrlResolver {
           receiveTimeout: const Duration(seconds: 12),
           headers: <String, dynamic>{
             'User-Agent': AppHttpClient.chromeUserAgent,
-            'Referer': referer,
+            'Referer': refererForUrl(iframeUrl),
           },
         ),
       );
@@ -420,33 +242,22 @@ class VideoUrlResolver {
       final doc = html_parser.parse(html);
       for (final el in doc.querySelectorAll('video[src], source[src]')) {
         final src = el.attributes['src']?.trim();
-        if (src != null && isLikelyVideoUrl(src)) {
-          return uri.resolve(src).toString();
-        }
+        if (src != null && isLikelyVideoUrl(src)) return uri.resolve(src).toString();
       }
 
-      final playerAaaaMatch =
-          RegExp(r'"url"\s*:\s*"([^"]+)"').firstMatch(html);
-      if (playerAaaaMatch != null) {
-        var rawUrl = playerAaaaMatch.group(1)!.replaceAll(r'\/', '/');
+      final m = _playerUrlRegex.firstMatch(html);
+      if (m != null) {
+        var rawUrl = m.group(1)!.replaceAll(r'\/', '/');
         try {
           rawUrl = Uri.decodeComponent(rawUrl);
         } catch (_) {}
-        if (isLikelyVideoUrl(rawUrl)) {
-          return rawUrl;
-        }
+        if (isLikelyVideoUrl(rawUrl)) return rawUrl;
       }
 
-      for (final regex in <RegExp>[
-        _hlsLoadSourceRegex,
-        _artplayerUrlRegex,
-        _mediaUrlRegex,
-      ]) {
+      for (final regex in <RegExp>[_hlsLoadSourceRegex, _artplayerUrlRegex, _mediaUrlRegex]) {
         for (final match in regex.allMatches(html)) {
           final candidate = match.group(regex == _mediaUrlRegex ? 0 : 1);
-          if (candidate != null && isLikelyVideoUrl(candidate)) {
-            return candidate;
-          }
+          if (candidate != null && isLikelyVideoUrl(candidate)) return candidate;
         }
       }
 
@@ -455,45 +266,36 @@ class VideoUrlResolver {
         if (src == null || src.isEmpty) continue;
         final nestedUrl = uri.resolve(src).toString();
         if (nestedUrl != iframeUrl) {
-          final nestedResolved =
-              await _resolveViaHttp(nestedUrl, Uri.parse(nestedUrl), depth: depth + 1);
-          if (nestedResolved != null) {
-            return nestedResolved;
-          }
+          final nested = await _resolveViaHttp(nestedUrl, Uri.parse(nestedUrl), depth: depth + 1);
+          if (nested != null) return nested;
         }
       }
-    } catch (_) {
-      // Ignore HTTP parse errors and allow WebView fallback
-    }
+    } catch (_) {}
     return null;
   }
 
-  Future<String?> _resolveViaHeadlessWebView(String iframeUrl, Uri uri) async {
+  Future<String?> _resolveViaHeadlessWebView(String iframeUrl) async {
     final completer = Completer<String?>();
     Timer? timeoutTimer;
-    HeadlessInAppWebView? headlessWebView;
+    HeadlessInAppWebView? webView;
 
     Future<void> finish(String? result) async {
       timeoutTimer?.cancel();
       timeoutTimer = null;
-      if (!completer.isCompleted) {
-        completer.complete(result);
-      }
+      if (!completer.isCompleted) completer.complete(result);
       try {
-        await headlessWebView?.dispose();
+        await webView?.dispose();
       } catch (_) {}
-      headlessWebView = null;
+      webView = null;
     }
 
     try {
-      final referer = refererForUrl(iframeUrl);
-
-      headlessWebView = HeadlessInAppWebView(
+      webView = HeadlessInAppWebView(
         initialUrlRequest: URLRequest(
           url: WebUri(iframeUrl),
           headers: <String, String>{
             'User-Agent': AppHttpClient.chromeUserAgent,
-            'Referer': referer,
+            'Referer': refererForUrl(iframeUrl),
           },
         ),
         initialSettings: InAppWebViewSettings(
@@ -513,44 +315,25 @@ class VideoUrlResolver {
             handlerName: 'videoCaptured',
             callback: (args) {
               if (args.isEmpty) return;
-              final raw = args.first?.toString() ?? '';
-              String? candidateUrl;
-              try {
-                final decoded = jsonDecode(raw);
-                if (decoded is Map<String, dynamic>) {
-                  candidateUrl = decoded['url']?.toString();
-                }
-              } catch (_) {
-                candidateUrl = raw;
-              }
-              if (candidateUrl != null && isLikelyVideoUrl(candidateUrl)) {
-                unawaited(finish(candidateUrl));
-              }
+              final candidate = _extractCapturedUrl(args.first?.toString() ?? '');
+              if (candidate != null && isLikelyVideoUrl(candidate)) unawaited(finish(candidate));
             },
           );
         },
-        onLoadResource: (controller, resource) {
+        onLoadResource: (_, resource) {
           final resUrl = resource.url?.toString();
           if (resUrl != null &&
-              (resUrl.contains('.m3u8') ||
-                  resUrl.contains('/m3u8/') ||
-                  resUrl.contains('.mp4')) &&
+              (resUrl.contains('.m3u8') || resUrl.contains('/m3u8/') || resUrl.contains('.mp4')) &&
               isLikelyVideoUrl(resUrl)) {
             unawaited(finish(resUrl));
           }
         },
-        onReceivedServerTrustAuthRequest: (controller, challenge) async {
-          return ServerTrustAuthResponse(
-            action: ServerTrustAuthResponseAction.PROCEED,
-          );
-        },
+        onReceivedServerTrustAuthRequest: (_, _) async =>
+            ServerTrustAuthResponse(action: ServerTrustAuthResponseAction.PROCEED),
       );
 
-      timeoutTimer = Timer(const Duration(seconds: 30), () {
-        unawaited(finish(null));
-      });
-
-      await headlessWebView?.run();
+      timeoutTimer = Timer(const Duration(seconds: 30), () => unawaited(finish(null)));
+      await webView?.run();
       return await completer.future;
     } catch (_) {
       await finish(null);

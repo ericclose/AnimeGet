@@ -1,3 +1,4 @@
+import AppKit
 //
 //  InAppBrowserMenuItem.swift
 //  flutter_inappwebview

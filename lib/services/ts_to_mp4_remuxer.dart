@@ -1,48 +1,40 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
-/// Strips PNG-disguised headers from MPEG-TS segments (inherited from XgCartoonDownloader).
+/// Strips PNG-disguised headers from MPEG-TS segments.
 Uint8List stripPngDisguiseHeader(Uint8List data) {
   if (data.length >= 8 &&
       data[0] == 0x89 &&
       data[1] == 0x50 &&
-      data[2] == 0x4e &&
+      data[2] == 0x4E &&
       data[3] == 0x47 &&
-      data[4] == 0x0d &&
-      data[5] == 0x0a &&
-      data[6] == 0x1a &&
-      data[7] == 0x0a) {
+      data[4] == 0x0D &&
+      data[5] == 0x0A &&
+      data[6] == 0x1A &&
+      data[7] == 0x0A) {
     int? tsOffset;
-    final searchLimit =
-        (data.length - 188 * 3) < 120 ? (data.length - 188 * 3) : 120;
-    if (searchLimit > 8) {
-      for (var offset = 8; offset < searchLimit; offset++) {
-        if (data[offset] == 0x47 &&
-            data[offset + 188] == 0x47 &&
-            data[offset + 188 * 2] == 0x47) {
-          tsOffset = offset;
-          break;
-        }
+    // Need offset + 188*2 < data.length to verify 3 consecutive 0x47 sync bytes.
+    final maxOffset = data.length - 188 * 2 - 1;
+    final searchEnd = maxOffset < 512 ? maxOffset : 512;
+    for (var offset = 8; offset <= searchEnd; offset++) {
+      if (data[offset] == 0x47 &&
+          data[offset + 188] == 0x47 &&
+          data[offset + 376] == 0x47) {
+        tsOffset = offset;
+        break;
       }
     }
     tsOffset ??= (data.length >= 74 && data[73] == 0x47)
         ? 73
         : ((data.length >= 69 && data[68] == 0x47) ? 68 : null);
-    if (tsOffset != null) {
-      return Uint8List.sublistView(data, tsOffset);
-    }
+    if (tsOffset != null) return Uint8List.sublistView(data, tsOffset);
   }
   return data;
 }
 
 class _MediaSample {
-  _MediaSample({
-    required this.data,
-    required this.pts,
-    required this.dts,
-    required this.isKeyFrame,
-  });
-
+  _MediaSample(this.data, this.pts, this.dts, this.isKeyFrame);
   final Uint8List data;
   final int pts;
   final int dts;
@@ -55,130 +47,170 @@ class _PesBuffer {
   int? dts;
 }
 
-/// Pure-Dart lossless MPEG-TS (H.264 + AAC) to MP4 (ISO BMFF) remuxer.
-/// Zero external binary dependencies; works identically on macOS, Linux, Windows, and Android.
-class TsToMp4Remuxer {
-  static const int _tsPacketSize = 188;
-  static const int _syncByte = 0x47;
+/// Zero-allocation typed-memory big-endian ISO BMFF box writer.
+class _Mp4Buf {
+  _Mp4Buf(int size) : bytes = Uint8List(size) {
+    _bd = ByteData.sublistView(bytes);
+  }
 
-  static const List<int> _aacSampleRates = <int>[
-    96000,
-    88200,
-    64000,
-    48000,
-    44100,
-    32000,
-    24000,
-    22050,
-    16000,
-    12000,
-    11025,
-    8000,
-    7350,
-  ];
+  final Uint8List bytes;
+  late final ByteData _bd;
+  int pos = 0;
 
-  /// Remuxes [tsFile] into [mp4File]. Returns true on success.
-  static Future<bool> remux(File tsFile, File mp4File) async {
-    try {
-      final tsBytes = await tsFile.readAsBytes();
-      final mp4Bytes = remuxBytes(tsBytes);
-      if (mp4Bytes == null || mp4Bytes.isEmpty) return false;
-      await mp4File.writeAsBytes(mp4Bytes, flush: true);
-      return true;
-    } catch (_) {
-      return false;
+  void u8(int v) => bytes[pos++] = v & 0xFF;
+
+  void u16(int v) {
+    _bd.setUint16(pos, v & 0xFFFF, Endian.big);
+    pos += 2;
+  }
+
+  void u32(int v) {
+    _bd.setUint32(pos, v & 0xFFFFFFFF, Endian.big);
+    pos += 4;
+  }
+
+  void u64(int v) {
+    _bd.setUint32(pos, (v >> 32) & 0xFFFFFFFF, Endian.big);
+    _bd.setUint32(pos + 4, v & 0xFFFFFFFF, Endian.big);
+    pos += 8;
+  }
+
+  void ascii(String s) {
+    for (var i = 0; i < s.length; i++) {
+      bytes[pos++] = s.codeUnitAt(i);
     }
   }
 
-  /// Remuxes raw MPEG-TS bytes into MP4 bytes in memory.
+  void zero(int count) => pos += count;
+
+  void raw(Uint8List src) {
+    bytes.setRange(pos, pos + src.length, src);
+    pos += src.length;
+  }
+
+  void unityMatrix() {
+    u32(0x00010000);
+    zero(12);
+    u32(0x00010000);
+    zero(12);
+    u32(0x40000000);
+  }
+
+  void boxHeader(String type, int totalSize) {
+    u32(totalSize);
+    ascii(type);
+  }
+}
+
+/// Pure-Dart lossless MPEG-TS (H.264 + AAC) to MP4 (ISO BMFF) remuxer.
+class TsToMp4Remuxer {
+  static const int _tsPacketSize = 188;
+  static const int _syncByte = 0x47;
+  static const int _ptsMask = 0x1FFFFFFFF; // 33-bit MPEG-TS PTS/DTS mask
+  static const int _maxU32 = 0xFFFFFFFF;
+
+  static const List<int> _aacSampleRates = <int>[
+    96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
+  ];
+
+  static const Set<int> _highProfileIdcs = <int>{
+    100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135,
+  };
+
+  /// Remuxes [tsFile] into [mp4File] off the UI isolate.
+  static Future<bool> remux(File tsFile, File mp4File) async {
+    final tsPath = tsFile.path;
+    final mp4Path = mp4File.path;
+    return Isolate.run(() {
+      try {
+        final tsBytes = File(tsPath).readAsBytesSync();
+        final mp4Bytes = remuxBytes(tsBytes);
+        if (mp4Bytes == null || mp4Bytes.isEmpty) return false;
+        File(mp4Path).writeAsBytesSync(mp4Bytes, flush: true);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
+  }
+
+  /// Remuxes raw MPEG-TS bytes into MP4 bytes in memory with single-pass allocation.
   static Uint8List? remuxBytes(Uint8List tsBytes) {
-    if (tsBytes.length < _tsPacketSize) return null;
+    final len = tsBytes.length;
+    if (len < _tsPacketSize) return null;
 
     var offset = 0;
-    while (offset + _tsPacketSize <= tsBytes.length &&
-        tsBytes[offset] != _syncByte) {
+    while (offset + _tsPacketSize <= len && tsBytes[offset] != _syncByte) {
       offset++;
     }
-    if (offset + _tsPacketSize > tsBytes.length) return null;
+    if (offset + _tsPacketSize > len) return null;
 
     int? pmtPid;
     int? videoPid;
     int? audioPid;
-
     final videoPes = _PesBuffer();
     final audioPes = _PesBuffer();
-
     final videoSamples = <_MediaSample>[];
     final audioSamples = <_MediaSample>[];
 
     Uint8List? sps;
     Uint8List? pps;
-    int audioObjType = 2; // AAC-LC
-    int audioFreqIndex = 4; // 44100 Hz
-    int audioChannels = 2;
+    var audioObjType = 2;
+    var audioFreqIndex = 4;
+    var audioChannels = 2;
 
     void flushVideoPes() {
       if (videoPes.builder.length == 0) return;
       final pesData = videoPes.builder.takeBytes();
       final pts = videoPes.pts ?? 0;
       final dts = videoPes.dts ?? pts;
-
       final nalus = _splitAnnexBNalus(pesData);
       if (nalus.isEmpty) return;
 
-      final sampleBuilder = BytesBuilder(copy: false);
       var isKeyFrame = false;
-
-      for (final nalu in nalus) {
+      var totalLen = 0;
+      final kept = <Uint8List>[];
+      for (var i = 0; i < nalus.length; i++) {
+        final nalu = nalus[i];
         if (nalu.isEmpty) continue;
         final naluType = nalu[0] & 0x1F;
         if (naluType == 7) {
           sps ??= Uint8List.fromList(nalu);
         } else if (naluType == 8) {
           pps ??= Uint8List.fromList(nalu);
-        } else if (naluType == 9) {
-          // AUD: skip
-        } else {
+        } else if (naluType != 9) {
           if (naluType == 5) isKeyFrame = true;
-          final len = nalu.length;
-          sampleBuilder.add(<int>[
-            (len >> 24) & 0xFF,
-            (len >> 16) & 0xFF,
-            (len >> 8) & 0xFF,
-            len & 0xFF,
-          ]);
-          sampleBuilder.add(nalu);
+          kept.add(nalu);
+          totalLen += 4 + nalu.length;
         }
       }
+      if (totalLen == 0) return;
 
-      final avccData = sampleBuilder.takeBytes();
-      if (avccData.isNotEmpty) {
-        videoSamples.add(
-          _MediaSample(
-            data: avccData,
-            pts: pts,
-            dts: dts,
-            isKeyFrame: isKeyFrame,
-          ),
-        );
+      final avccData = Uint8List(totalLen);
+      final bd = ByteData.sublistView(avccData);
+      var wp = 0;
+      for (var i = 0; i < kept.length; i++) {
+        final nalu = kept[i];
+        bd.setUint32(wp, nalu.length, Endian.big);
+        wp += 4;
+        avccData.setRange(wp, wp + nalu.length, nalu);
+        wp += nalu.length;
       }
+      videoSamples.add(_MediaSample(avccData, pts, dts, isKeyFrame));
     }
 
     void flushAudioPes() {
       if (audioPes.builder.length == 0) return;
       final pesData = audioPes.builder.takeBytes();
       var basePts = audioPes.pts ?? 0;
-
       var pos = 0;
       while (pos + 7 <= pesData.length) {
         if (pesData[pos] != 0xFF || (pesData[pos + 1] & 0xF0) != 0xF0) {
           pos++;
           continue;
         }
-        final protectionAbsent = (pesData[pos + 1] & 0x01) != 0;
-        final headerLen = protectionAbsent ? 7 : 9;
+        final headerLen = (pesData[pos + 1] & 0x01) != 0 ? 7 : 9;
         if (pos + headerLen > pesData.length) break;
-
         final frameLen = ((pesData[pos + 3] & 0x03) << 11) |
             (pesData[pos + 4] << 3) |
             ((pesData[pos + 5] & 0xE0) >> 5);
@@ -186,77 +218,58 @@ class TsToMp4Remuxer {
 
         audioObjType = ((pesData[pos + 2] >> 6) & 0x03) + 1;
         audioFreqIndex = (pesData[pos + 2] >> 2) & 0x0F;
-        audioChannels = ((pesData[pos + 2] & 0x01) << 2) |
-            ((pesData[pos + 3] >> 6) & 0x03);
-
-        final rawFrame =
-            Uint8List.sublistView(pesData, pos + headerLen, pos + frameLen);
+        audioChannels = ((pesData[pos + 2] & 0x01) << 2) | ((pesData[pos + 3] >> 6) & 0x03);
         audioSamples.add(
           _MediaSample(
-            data: rawFrame,
-            pts: basePts,
-            dts: basePts,
-            isKeyFrame: true,
+            Uint8List.sublistView(pesData, pos + headerLen, pos + frameLen),
+            basePts,
+            basePts,
+            true,
           ),
         );
-
-        final sampleRate = audioFreqIndex < _aacSampleRates.length
-            ? _aacSampleRates[audioFreqIndex]
-            : 44100;
-        basePts += (1024 * 90000) ~/ sampleRate;
+        final sr = audioFreqIndex < _aacSampleRates.length ? _aacSampleRates[audioFreqIndex] : 44100;
+        basePts = (basePts + (1024 * 90000) ~/ sr) & _ptsMask;
         pos += frameLen;
       }
     }
 
-    for (var pos = offset;
-        pos + _tsPacketSize <= tsBytes.length;
-        pos += _tsPacketSize) {
+    for (var pos = offset; pos + _tsPacketSize <= len; pos += _tsPacketSize) {
       if (tsBytes[pos] != _syncByte) continue;
-
-      final pusi = (tsBytes[pos + 1] & 0x40) != 0;
-      final pid = ((tsBytes[pos + 1] & 0x1F) << 8) | tsBytes[pos + 2];
+      final b1 = tsBytes[pos + 1];
+      final pusi = (b1 & 0x40) != 0;
+      final pid = ((b1 & 0x1F) << 8) | tsBytes[pos + 2];
       final afc = (tsBytes[pos + 3] >> 4) & 0x03;
+      if (afc == 2 || afc == 0) continue;
 
       var payloadStart = pos + 4;
-      if (afc == 2 || afc == 0) continue; // No payload
-      if (afc == 3) {
-        final afLen = tsBytes[payloadStart];
-        payloadStart += 1 + afLen;
-      }
-      if (payloadStart >= pos + _tsPacketSize) continue;
+      if (afc == 3) payloadStart += 1 + tsBytes[payloadStart];
+      final pktEnd = pos + _tsPacketSize;
+      if (payloadStart >= pktEnd) continue;
 
-      final payload =
-          Uint8List.sublistView(tsBytes, payloadStart, pos + _tsPacketSize);
-
+      final payload = Uint8List.sublistView(tsBytes, payloadStart, pktEnd);
       if (pid == 0x0000) {
         pmtPid ??= _parsePat(payload, pusi);
-        continue;
-      }
-
-      if (pmtPid != null && pid == pmtPid) {
-        final parsed = _parsePmt(payload, pusi);
-        if (parsed.$1 != null) videoPid ??= parsed.$1;
-        if (parsed.$2 != null) audioPid ??= parsed.$2;
-        continue;
-      }
-
-      if (videoPid != null && pid == videoPid) {
+      } else if (pmtPid != null && pid == pmtPid) {
+        final (v, a) = _parsePmt(payload, pusi);
+        videoPid ??= v;
+        audioPid ??= a;
+      } else if (videoPid != null && pid == videoPid) {
         if (pusi) {
           flushVideoPes();
-          final parsedPes = _parsePesHeader(payload);
-          videoPes.pts = parsedPes.pts;
-          videoPes.dts = parsedPes.dts;
-          videoPes.builder.add(parsedPes.payload);
+          final pes = _parsePesHeader(payload);
+          videoPes.pts = pes.pts;
+          videoPes.dts = pes.dts;
+          videoPes.builder.add(pes.payload);
         } else {
           videoPes.builder.add(payload);
         }
       } else if (audioPid != null && pid == audioPid) {
         if (pusi) {
           flushAudioPes();
-          final parsedPes = _parsePesHeader(payload);
-          audioPes.pts = parsedPes.pts;
-          audioPes.dts = parsedPes.dts;
-          audioPes.builder.add(parsedPes.payload);
+          final pes = _parsePesHeader(payload);
+          audioPes.pts = pes.pts;
+          audioPes.dts = pes.dts;
+          audioPes.builder.add(pes.payload);
         } else {
           audioPes.builder.add(payload);
         }
@@ -266,17 +279,12 @@ class TsToMp4Remuxer {
     flushVideoPes();
     flushAudioPes();
 
-    final spsBytes = sps;
-    final ppsBytes = pps;
-    if (videoSamples.isEmpty || spsBytes == null || ppsBytes == null) {
-      return null;
-    }
-
+    if (videoSamples.isEmpty || sps == null || pps == null) return null;
     return _buildMp4(
       videoSamples: videoSamples,
       audioSamples: audioSamples,
-      sps: spsBytes,
-      pps: ppsBytes,
+      sps: sps!,
+      pps: pps!,
       audioObjType: audioObjType,
       audioFreqIndex: audioFreqIndex,
       audioChannels: audioChannels,
@@ -284,255 +292,199 @@ class TsToMp4Remuxer {
   }
 
   static int? _parsePat(Uint8List payload, bool pusi) {
-    var i = 0;
-    if (pusi) {
-      if (payload.isEmpty) return null;
-      i = 1 + payload[0];
-    }
-    if (i + 12 > payload.length) return null;
-    if (payload[i] != 0x00) return null; // table_id != PAT
+    final i = pusi ? (payload.isEmpty ? -1 : 1 + payload[0]) : 0;
+    if (i < 0 || i + 12 > payload.length || payload[i] != 0x00) return null;
     final sectionLen = ((payload[i + 1] & 0x0F) << 8) | payload[i + 2];
     final end = (i + 3 + sectionLen - 4).clamp(0, payload.length);
     for (var j = i + 8; j + 4 <= end; j += 4) {
-      final progNum = (payload[j] << 8) | payload[j + 1];
-      final pid = ((payload[j + 2] & 0x1F) << 8) | payload[j + 3];
-      if (progNum != 0) return pid;
+      if (((payload[j] << 8) | payload[j + 1]) != 0) {
+        return ((payload[j + 2] & 0x1F) << 8) | payload[j + 3];
+      }
     }
     return null;
   }
 
   static (int?, int?) _parsePmt(Uint8List payload, bool pusi) {
-    var i = 0;
-    if (pusi) {
-      if (payload.isEmpty) return (null, null);
-      i = 1 + payload[0];
-    }
-    if (i + 12 > payload.length) return (null, null);
-    if (payload[i] != 0x02) return (null, null); // table_id != PMT
+    final i = pusi ? (payload.isEmpty ? -1 : 1 + payload[0]) : 0;
+    if (i < 0 || i + 12 > payload.length || payload[i] != 0x02) return (null, null);
     final sectionLen = ((payload[i + 1] & 0x0F) << 8) | payload[i + 2];
     final progInfoLen = ((payload[i + 10] & 0x0F) << 8) | payload[i + 11];
     final end = (i + 3 + sectionLen - 4).clamp(0, payload.length);
-
     int? videoPid;
     int? audioPid;
-    var j = i + 12 + progInfoLen;
-    while (j + 5 <= end) {
-      final streamType = payload[j];
+    for (var j = i + 12 + progInfoLen; j + 5 <= end;) {
+      final type = payload[j];
       final elemPid = ((payload[j + 1] & 0x1F) << 8) | payload[j + 2];
       final esInfoLen = ((payload[j + 3] & 0x0F) << 8) | payload[j + 4];
-      if (streamType == 0x1B) {
-        videoPid ??= elemPid; // H.264
-      } else if (streamType == 0x0F || streamType == 0x11) {
-        audioPid ??= elemPid; // AAC
+      if (type == 0x1B) {
+        videoPid ??= elemPid;
+      } else if (type == 0x0F || type == 0x11) {
+        audioPid ??= elemPid;
       }
       j += 5 + esInfoLen;
     }
     return (videoPid, audioPid);
   }
 
-  static ({int? pts, int? dts, Uint8List payload}) _parsePesHeader(
-    Uint8List data,
-  ) {
-    if (data.length < 9 ||
-        data[0] != 0x00 ||
-        data[1] != 0x00 ||
-        data[2] != 0x01) {
+  static ({int? pts, int? dts, Uint8List payload}) _parsePesHeader(Uint8List data) {
+    if (data.length < 9 || data[0] != 0 || data[1] != 0 || data[2] != 1) {
       return (pts: null, dts: null, payload: data);
     }
     final flags = data[7];
-    final headerDataLen = data[8];
-    final payloadStart = 9 + headerDataLen;
+    final payloadStart = 9 + data[8];
     if (payloadStart > data.length) {
       return (pts: null, dts: null, payload: Uint8List(0));
     }
-
     int? pts;
     int? dts;
     if ((flags & 0x80) != 0 && data.length >= 14) {
       pts = _readPts(data, 9);
-      if ((flags & 0x40) != 0 && data.length >= 19) {
-        dts = _readPts(data, 14);
-      }
+      if ((flags & 0x40) != 0 && data.length >= 19) dts = _readPts(data, 14);
     }
-    return (
-      pts: pts,
-      dts: dts ?? pts,
-      payload: Uint8List.sublistView(data, payloadStart),
-    );
+    return (pts: pts, dts: dts ?? pts, payload: Uint8List.sublistView(data, payloadStart));
   }
 
-  static int _readPts(Uint8List data, int pos) {
-    return ((data[pos] & 0x0E) << 29) |
-        (data[pos + 1] << 22) |
-        ((data[pos + 2] & 0xFE) << 14) |
-        (data[pos + 3] << 7) |
-        ((data[pos + 4] & 0xFE) >> 1);
-  }
+  static int _readPts(Uint8List d, int p) =>
+      ((d[p] & 0x0E) << 29) |
+      (d[p + 1] << 22) |
+      ((d[p + 2] & 0xFE) << 14) |
+      (d[p + 3] << 7) |
+      ((d[p + 4] & 0xFE) >> 1);
 
+  /// Fast Boyer-Moore-Horspool-inspired Annex-B start code splitter.
   static List<Uint8List> _splitAnnexBNalus(Uint8List data) {
     final nalus = <Uint8List>[];
+    final len = data.length;
     var i = 0;
     var naluStart = -1;
 
-    while (i + 2 < data.length) {
-      if (data[i] == 0x00 && data[i + 1] == 0x00) {
-        var startCodeLen = 0;
-        if (data[i + 2] == 0x01) {
-          startCodeLen = 3;
-        } else if (i + 3 < data.length &&
-            data[i + 2] == 0x00 &&
-            data[i + 3] == 0x01) {
-          startCodeLen = 4;
+    while (i + 2 < len) {
+      final b2 = data[i + 2];
+      if (b2 > 1) {
+        i += 3;
+        continue;
+      }
+      if (data[i] == 0 && data[i + 1] == 0) {
+        var scLen = 0;
+        if (b2 == 1) {
+          scLen = 3;
+        } else if (b2 == 0 && i + 3 < len && data[i + 3] == 1) {
+          scLen = 4;
         }
-        if (startCodeLen > 0) {
+        if (scLen > 0) {
           if (naluStart >= 0 && i > naluStart) {
             nalus.add(Uint8List.sublistView(data, naluStart, i));
           }
-          i += startCodeLen;
+          i += scLen;
           naluStart = i;
           continue;
         }
       }
       i++;
     }
-    if (naluStart >= 0 && naluStart < data.length) {
+    if (naluStart >= 0 && naluStart < len) {
       nalus.add(Uint8List.sublistView(data, naluStart));
     }
     return nalus;
-  }
-
-  static (int width, int height) _parseSpsDimensions(Uint8List sps) {
-    return parseSpsDimensions(sps) ?? (1920, 1080);
   }
 
   /// Parses display width and height from an H.264 SPS NALU (including NAL header).
   static (int width, int height)? parseSpsDimensions(Uint8List sps) {
     if (sps.length < 4) return null;
     try {
-      // Strip NAL header (1 byte) and remove 0x00 0x00 0x03 emulation prevention bytes.
-      final rbsp = <int>[];
-      var zeroCount = 0;
+      final rbsp = Uint8List(sps.length - 1);
+      var rbspLen = 0;
+      var zeros = 0;
       for (var i = 1; i < sps.length; i++) {
         final b = sps[i];
-        if (zeroCount == 2 && b == 0x03) {
-          zeroCount = 0;
+        if (zeros == 2 && b == 0x03) {
+          zeros = 0;
           continue;
         }
-        zeroCount = b == 0 ? zeroCount + 1 : 0;
-        rbsp.add(b);
+        zeros = b == 0 ? zeros + 1 : 0;
+        rbsp[rbspLen++] = b;
       }
-      if (rbsp.length < 3) return null;
+      if (rbspLen < 3) return null;
 
-      final reader = _BitReader(rbsp);
-      final profileIdc = reader.readBits(8);
-      reader.readBits(8); // constraint_set_flags + reserved_zero_2bits
-      reader.readBits(8); // level_idc
-      reader.readUe(); // seq_parameter_set_id
+      final r = _BitReader(rbsp, rbspLen);
+      final profileIdc = r.readBits(8);
+      r.readBits(16); // constraint flags + level_idc
+      r.readUe(); // seq_parameter_set_id
 
       var chromaFormatIdc = 1;
       var separateColourPlaneFlag = 0;
-      if (const <int>{
-        100,
-        110,
-        122,
-        244,
-        44,
-        83,
-        86,
-        118,
-        128,
-        138,
-        139,
-        134,
-        135,
-      }.contains(profileIdc)) {
-        chromaFormatIdc = reader.readUe();
-        if (chromaFormatIdc == 3) {
-          separateColourPlaneFlag = reader.readBits(1);
-        }
-        reader.readUe(); // bit_depth_luma_minus8
-        reader.readUe(); // bit_depth_chroma_minus8
-        reader.readBits(1); // qpprime_y_zero_transform_bypass_flag
-        final seqScalingMatrixPresentFlag = reader.readBits(1);
-        if (seqScalingMatrixPresentFlag == 1) {
+      if (_highProfileIdcs.contains(profileIdc)) {
+        chromaFormatIdc = r.readUe();
+        if (chromaFormatIdc > 3) return null;
+        if (chromaFormatIdc == 3) separateColourPlaneFlag = r.readBits(1);
+        r.readUe();
+        r.readUe();
+        r.readBits(1);
+        if (r.readBits(1) == 1) {
           final limit = chromaFormatIdc != 3 ? 8 : 12;
           for (var i = 0; i < limit; i++) {
-            final present = reader.readBits(1);
-            if (present == 1) {
-              final size = i < 6 ? 16 : 64;
+            if (r.readBits(1) == 1) {
               var lastScale = 8;
               var nextScale = 8;
-              for (var j = 0; j < size; j++) {
-                if (nextScale != 0) {
-                  final deltaScale = reader.readSe();
-                  nextScale = (lastScale + deltaScale + 256) % 256;
-                }
-                lastScale = nextScale == 0 ? lastScale : nextScale;
+              for (var j = 0, sz = i < 6 ? 16 : 64; j < sz; j++) {
+                if (nextScale != 0) nextScale = (lastScale + r.readSe() + 256) & 0xFF;
+                if (nextScale != 0) lastScale = nextScale;
               }
             }
           }
         }
       }
 
-      reader.readUe(); // log2_max_frame_num_minus4
-      final picOrderCntType = reader.readUe();
-      if (picOrderCntType == 0) {
-        reader.readUe(); // log2_max_pic_order_cnt_lsb_minus4
-      } else if (picOrderCntType == 1) {
-        reader.readBits(1); // delta_pic_order_always_zero_flag
-        reader.readSe(); // offset_for_non_ref_pic
-        reader.readSe(); // offset_for_top_to_bottom_field
-        final numRefFrames = reader.readUe();
-        for (var i = 0; i < numRefFrames; i++) {
-          reader.readSe();
+      r.readUe(); // log2_max_frame_num_minus4
+      final pocType = r.readUe();
+      if (pocType == 0) {
+        r.readUe();
+      } else if (pocType == 1) {
+        r.readBits(1);
+        r.readSe();
+        r.readSe();
+        final numRef = r.readUe();
+        if (numRef > 255) return null;
+        for (var i = 0; i < numRef; i++) {
+          r.readSe();
         }
       }
 
-      reader.readUe(); // max_num_ref_frames
-      reader.readBits(1); // gaps_in_frame_num_value_allowed_flag
-      final picWidthInMbsMinus1 = reader.readUe();
-      final picHeightInMapUnitsMinus1 = reader.readUe();
-      final frameMbsOnlyFlag = reader.readBits(1);
-      if (frameMbsOnlyFlag == 0) {
-        reader.readBits(1); // mb_adaptive_frame_field_flag
-      }
-      reader.readBits(1); // direct_8x8_inference_flag
+      r.readUe();
+      r.readBits(1);
+      final picWidthInMbsMinus1 = r.readUe();
+      final picHeightInMapUnitsMinus1 = r.readUe();
+      final frameMbsOnlyFlag = r.readBits(1);
+      if (frameMbsOnlyFlag == 0) r.readBits(1);
+      r.readBits(1);
 
-      var cropLeft = 0;
-      var cropRight = 0;
-      var cropTop = 0;
-      var cropBottom = 0;
-      final frameCroppingFlag = reader.readBits(1);
-      if (frameCroppingFlag == 1) {
-        cropLeft = reader.readUe();
-        cropRight = reader.readUe();
-        cropTop = reader.readUe();
-        cropBottom = reader.readUe();
+      var cropL = 0, cropR = 0, cropT = 0, cropB = 0;
+      if (r.readBits(1) == 1) {
+        cropL = r.readUe();
+        cropR = r.readUe();
+        cropT = r.readUe();
+        cropB = r.readUe();
       }
 
-      final chromaArrayType =
-          separateColourPlaneFlag == 0 ? chromaFormatIdc : 0;
-      final subWidthC =
-          (chromaFormatIdc == 1 || chromaFormatIdc == 2) ? 2 : 1;
-      final subHeightC = (chromaFormatIdc == 1) ? 2 : 1;
-      final cropUnitX = chromaArrayType == 0 ? 1 : subWidthC;
-      final cropUnitY =
-          (chromaArrayType == 0 ? 1 : subHeightC) * (2 - frameMbsOnlyFlag);
+      final chromaArrayType = separateColourPlaneFlag == 0 ? chromaFormatIdc : 0;
+      final cropUnitX = chromaArrayType == 0 ? 1 : ((chromaFormatIdc == 1 || chromaFormatIdc == 2) ? 2 : 1);
+      final cropUnitY = (chromaArrayType == 0 ? 1 : (chromaFormatIdc == 1 ? 2 : 1)) * (2 - frameMbsOnlyFlag);
 
-      final width =
-          (picWidthInMbsMinus1 + 1) * 16 - cropUnitX * (cropLeft + cropRight);
-      final height = (2 - frameMbsOnlyFlag) *
-              (picHeightInMapUnitsMinus1 + 1) *
-              16 -
-          cropUnitY * (cropTop + cropBottom);
-
-      if (width > 0 && height > 0) {
+      final width = (picWidthInMbsMinus1 + 1) * 16 - cropUnitX * (cropL + cropR);
+      final height = (2 - frameMbsOnlyFlag) * (picHeightInMapUnitsMinus1 + 1) * 16 - cropUnitY * (cropT + cropB);
+      if (width > 0 && height > 0 && width <= 65535 && height <= 65535) {
         return (width, height);
       }
       return null;
     } catch (_) {
       return null;
     }
+  }
+
+  static int _ptsDelta(int prev, int next, int defaultDelta) {
+    final raw = (next - prev) & _ptsMask;
+    // Treat wraparound deltas > half the 33-bit range as non-monotonic
+    return (raw > 0 && raw < (1 << 32)) ? raw : defaultDelta;
   }
 
   static Uint8List _buildMp4({
@@ -544,44 +496,32 @@ class TsToMp4Remuxer {
     required int audioFreqIndex,
     required int audioChannels,
   }) {
-    final ftyp = _box('ftyp', <int>[
-      ..._ascii('isom'),
-      0x00, 0x00, 0x02, 0x00,
-      ..._ascii('isom'),
-      ..._ascii('iso2'),
-      ..._ascii('avc1'),
-      ..._ascii('mp41'),
-    ]);
-
-    // Build mdat payload and record chunk offsets (relative to mdat payload start)
-    final mdatBody = BytesBuilder(copy: false);
-    final videoOffsets = <int>[];
-    for (final s in videoSamples) {
-      videoOffsets.add(mdatBody.length);
-      mdatBody.add(s.data);
+    const ftypSize = 32;
+    var mdatPayloadLen = 0;
+    final videoOffsets = Int64List(videoSamples.length);
+    for (var i = 0; i < videoSamples.length; i++) {
+      videoOffsets[i] = mdatPayloadLen;
+      mdatPayloadLen += videoSamples[i].data.length;
     }
-    final audioOffsets = <int>[];
-    for (final s in audioSamples) {
-      audioOffsets.add(mdatBody.length);
-      mdatBody.add(s.data);
+    final audioOffsets = Int64List(audioSamples.length);
+    for (var i = 0; i < audioSamples.length; i++) {
+      audioOffsets[i] = mdatPayloadLen;
+      mdatPayloadLen += audioSamples[i].data.length;
     }
 
-    final mdatData = mdatBody.takeBytes();
-    final mdatHeaderSize = 8;
-    final mdatBaseOffset = ftyp.length + mdatHeaderSize;
+    // ISO BMFF 64-bit largesize box header when mdat exceeds 4 GiB - 8
+    final useLargeMdat = mdatPayloadLen + 8 > _maxU32;
+    final mdatHeaderSize = useLargeMdat ? 16 : 8;
+    final mdatBaseOffset = ftypSize + mdatHeaderSize;
 
     final videoDuration = _computeTrackDuration(videoSamples, 3000);
     final audioSampleRate = audioFreqIndex < _aacSampleRates.length
         ? _aacSampleRates[audioFreqIndex]
         : 44100;
-    final audioDuration = audioSamples.length * 1024;
-    final movieDuration = videoDuration;
+    final (width, height) = parseSpsDimensions(sps) ?? (1920, 1080);
 
-    final (width, height) = _parseSpsDimensions(sps);
-
-    final mvhd = _buildMvhd(timescale: 90000, duration: movieDuration);
-    final videoTrak = _buildVideoTrak(
-      trackId: 1,
+    final mvhd = _buildMvhd(timescale: 90000, duration: videoDuration);
+    final vTrak = _buildVideoTrak(
       timescale: 90000,
       duration: videoDuration,
       width: width,
@@ -590,65 +530,230 @@ class TsToMp4Remuxer {
       pps: pps,
       samples: videoSamples,
       baseOffset: mdatBaseOffset,
-      relativeOffsets: videoOffsets,
+      relOffsets: videoOffsets,
     );
+    final aTrak = audioSamples.isNotEmpty
+        ? _buildAudioTrak(
+            timescale: audioSampleRate,
+            duration: audioSamples.length * 1024,
+            movieDuration: videoDuration,
+            samples: audioSamples,
+            baseOffset: mdatBaseOffset,
+            relOffsets: audioOffsets,
+            objType: audioObjType,
+            freqIndex: audioFreqIndex,
+            channels: audioChannels,
+          )
+        : null;
 
-    final moovChildren = <Uint8List>[mvhd, videoTrak];
-    if (audioSamples.isNotEmpty) {
-      moovChildren.add(
-        _buildAudioTrak(
-          trackId: 2,
-          timescale: audioSampleRate,
-          duration: audioDuration,
-          movieTimescale: 90000,
-          movieDuration: movieDuration,
-          samples: audioSamples,
-          baseOffset: mdatBaseOffset,
-          relativeOffsets: audioOffsets,
-          audioObjType: audioObjType,
-          audioFreqIndex: audioFreqIndex,
-          audioChannels: audioChannels,
-        ),
-      );
+    final moovSize = 8 + mvhd.length + vTrak.length + (aTrak?.length ?? 0);
+    final totalSize = ftypSize + mdatHeaderSize + mdatPayloadLen + moovSize;
+
+    // Single-pass final allocation: copy each sample directly to its final slot!
+    final out = _Mp4Buf(totalSize);
+
+    // ftyp (32 bytes)
+    out.boxHeader('ftyp', ftypSize);
+    out.ascii('isom');
+    out.u32(0x00000200);
+    out.ascii('isomiso2avc1mp41');
+
+    // mdat header + direct sample payloads
+    if (useLargeMdat) {
+      out.u32(1);
+      out.ascii('mdat');
+      out.u64(mdatHeaderSize + mdatPayloadLen);
+    } else {
+      out.boxHeader('mdat', mdatHeaderSize + mdatPayloadLen);
+    }
+    for (var i = 0; i < videoSamples.length; i++) {
+      out.raw(videoSamples[i].data);
+    }
+    for (var i = 0; i < audioSamples.length; i++) {
+      out.raw(audioSamples[i].data);
     }
 
-    final moov = _box('moov', _concat(moovChildren));
-    final mdat = _box('mdat', mdatData);
-
-    return _concat(<Uint8List>[ftyp, mdat, moov]);
+    // moov
+    out.boxHeader('moov', moovSize);
+    out.raw(mvhd);
+    out.raw(vTrak);
+    if (aTrak != null) out.raw(aTrak);
+    return out.bytes;
   }
 
-  static int _computeTrackDuration(
-    List<_MediaSample> samples,
-    int defaultDelta,
-  ) {
+  static int _computeTrackDuration(List<_MediaSample> samples, int defaultDelta) {
     if (samples.length <= 1) return defaultDelta;
     var total = 0;
     for (var i = 0; i < samples.length - 1; i++) {
-      final delta = samples[i + 1].dts - samples[i].dts;
-      total += delta > 0 ? delta : defaultDelta;
+      total += _ptsDelta(samples[i].dts, samples[i + 1].dts, defaultDelta);
     }
     return total + defaultDelta;
   }
 
   static Uint8List _buildMvhd({required int timescale, required int duration}) {
-    final b = BytesBuilder();
-    b.add(<int>[0, 0, 0, 0]); // version + flags
-    b.add(_u32(0)); // creation_time
-    b.add(_u32(0)); // modification_time
-    b.add(_u32(timescale));
-    b.add(_u32(duration));
-    b.add(_u32(0x00010000)); // rate 1.0
-    b.add(<int>[0x01, 0x00]); // volume 1.0
-    b.add(Uint8List(10)); // reserved
-    b.add(_unityMatrix());
-    b.add(Uint8List(24)); // pre_defined
-    b.add(_u32(3)); // next_track_id
-    return _box('mvhd', b.takeBytes());
+    final b = _Mp4Buf(108);
+    b.boxHeader('mvhd', 108);
+    b.zero(12); // version/flags + creation + mod
+    b.u32(timescale);
+    b.u32(duration);
+    b.u32(0x00010000);
+    b.u16(0x0100);
+    b.zero(10);
+    b.unityMatrix();
+    b.zero(24);
+    b.u32(3);
+    return b.bytes;
+  }
+
+  static Uint8List _buildTkhd({
+    required int trackId,
+    required int duration,
+    required int width,
+    required int height,
+    required bool isAudio,
+  }) {
+    final b = _Mp4Buf(92);
+    b.boxHeader('tkhd', 92);
+    b.u32(3); // flags: enabled + in_movie
+    b.zero(8);
+    b.u32(trackId);
+    b.u32(0);
+    b.u32(duration);
+    b.zero(12);
+    b.u16(isAudio ? 0x0100 : 0);
+    b.u16(0);
+    b.unityMatrix();
+    b.u32(width << 16);
+    b.u32(height << 16);
+    return b.bytes;
+  }
+
+  static Uint8List _buildMdhd(int timescale, int duration) {
+    final b = _Mp4Buf(32);
+    b.boxHeader('mdhd', 32);
+    b.zero(12);
+    b.u32(timescale);
+    b.u32(duration);
+    b.u32(0x55C40000); // 'und'
+    return b.bytes;
+  }
+
+  static Uint8List _buildHdlr(String type, String name) {
+    final size = 33 + name.length;
+    final b = _Mp4Buf(size);
+    b.boxHeader('hdlr', size);
+    b.zero(8);
+    b.ascii(type);
+    b.zero(12);
+    b.ascii(name);
+    b.u8(0);
+    return b.bytes;
+  }
+
+  static Uint8List _buildDinf() {
+    final b = _Mp4Buf(36);
+    b.boxHeader('dinf', 36);
+    b.boxHeader('dref', 28);
+    b.u32(0);
+    b.u32(1);
+    b.boxHeader('url ', 12);
+    b.u32(1);
+    return b.bytes;
+  }
+
+  static Uint8List _buildStscOnePerChunk() {
+    final b = _Mp4Buf(28);
+    b.boxHeader('stsc', 28);
+    b.u32(0);
+    b.u32(1);
+    b.u32(1);
+    b.u32(1);
+    b.u32(1);
+    return b.bytes;
+  }
+
+  static Uint8List _buildStsz(List<_MediaSample> samples) {
+    final size = 20 + samples.length * 4;
+    final b = _Mp4Buf(size);
+    b.boxHeader('stsz', size);
+    b.u32(0);
+    b.u32(0);
+    b.u32(samples.length);
+    for (var i = 0; i < samples.length; i++) {
+      b.u32(samples[i].data.length);
+    }
+    return b.bytes;
+  }
+
+  static Uint8List _buildCo64(int baseOffset, Int64List relOffsets) {
+    final size = 16 + relOffsets.length * 8;
+    final b = _Mp4Buf(size);
+    b.boxHeader('co64', size);
+    b.u32(0);
+    b.u32(relOffsets.length);
+    for (var i = 0; i < relOffsets.length; i++) {
+      b.u64(baseOffset + relOffsets[i]);
+    }
+    return b.bytes;
+  }
+
+  static Uint8List _buildStts(List<_MediaSample> samples, int defaultDelta) {
+    final counts = <int>[];
+    final deltas = <int>[];
+    for (var i = 0; i < samples.length; i++) {
+      final d = (i + 1 < samples.length)
+          ? _ptsDelta(samples[i].dts, samples[i + 1].dts, defaultDelta)
+          : defaultDelta;
+      if (deltas.isNotEmpty && deltas.last == d) {
+        counts[counts.length - 1]++;
+      } else {
+        counts.add(1);
+        deltas.add(d);
+      }
+    }
+    final size = 16 + counts.length * 8;
+    final b = _Mp4Buf(size);
+    b.boxHeader('stts', size);
+    b.u32(0);
+    b.u32(counts.length);
+    for (var i = 0; i < counts.length; i++) {
+      b.u32(counts[i]);
+      b.u32(deltas[i]);
+    }
+    return b.bytes;
+  }
+
+  static Uint8List _buildStss(List<_MediaSample> samples) {
+    final keys = <int>[];
+    for (var i = 0; i < samples.length; i++) {
+      if (samples[i].isKeyFrame) keys.add(i + 1);
+    }
+    if (keys.isEmpty) keys.add(1);
+    final size = 16 + keys.length * 4;
+    final b = _Mp4Buf(size);
+    b.boxHeader('stss', size);
+    b.u32(0);
+    b.u32(keys.length);
+    for (var i = 0; i < keys.length; i++) {
+      b.u32(keys[i]);
+    }
+    return b.bytes;
+  }
+
+  static Uint8List _wrapBox(String type, List<Uint8List> children) {
+    var size = 8;
+    for (var i = 0; i < children.length; i++) {
+      size += children[i].length;
+    }
+    final b = _Mp4Buf(size);
+    b.boxHeader(type, size);
+    for (var i = 0; i < children.length; i++) {
+      b.raw(children[i]);
+    }
+    return b.bytes;
   }
 
   static Uint8List _buildVideoTrak({
-    required int trackId,
     required int timescale,
     required int duration,
     required int width,
@@ -657,344 +762,146 @@ class TsToMp4Remuxer {
     required Uint8List pps,
     required List<_MediaSample> samples,
     required int baseOffset,
-    required List<int> relativeOffsets,
+    required Int64List relOffsets,
   }) {
-    final tkhd = BytesBuilder();
-    tkhd.add(<int>[0, 0, 0, 3]); // flags: enabled + in_movie
-    tkhd.add(_u32(0));
-    tkhd.add(_u32(0));
-    tkhd.add(_u32(trackId));
-    tkhd.add(_u32(0));
-    tkhd.add(_u32(duration));
-    tkhd.add(Uint8List(8));
-    tkhd.add(<int>[0, 0, 0, 0, 0, 0, 0, 0]);
-    tkhd.add(_unityMatrix());
-    tkhd.add(_u32(width << 16));
-    tkhd.add(_u32(height << 16));
+    final avccSize = 8 + 11 + sps.length + pps.length;
+    final avc1Size = 8 + 78 + avccSize;
+    final stsdSize = 16 + avc1Size;
+    final stsd = _Mp4Buf(stsdSize);
+    stsd.boxHeader('stsd', stsdSize);
+    stsd.u32(0);
+    stsd.u32(1);
+    stsd.boxHeader('avc1', avc1Size);
+    stsd.zero(6);
+    stsd.u16(1);
+    stsd.zero(16);
+    stsd.u16(width);
+    stsd.u16(height);
+    stsd.u32(0x00480000);
+    stsd.u32(0x00480000);
+    stsd.u32(0);
+    stsd.u16(1);
+    stsd.zero(32);
+    stsd.u16(0x0018);
+    stsd.u16(0xFFFF);
+    stsd.boxHeader('avcC', avccSize);
+    stsd.u8(1);
+    stsd.u8(sps.length > 1 ? sps[1] : 0x64);
+    stsd.u8(sps.length > 2 ? sps[2] : 0x00);
+    stsd.u8(sps.length > 3 ? sps[3] : 0x1F);
+    stsd.u8(0xFF);
+    stsd.u8(0xE1);
+    stsd.u16(sps.length);
+    stsd.raw(sps);
+    stsd.u8(1);
+    stsd.u16(pps.length);
+    stsd.raw(pps);
 
-    final mdhd = _buildMdhd(timescale: timescale, duration: duration);
-    final hdlr = _buildHdlr('vide', 'VideoHandler');
-    final vmhd = _box('vmhd', <int>[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
-    final dinf = _buildDinf();
-
-    // avcC
-    final avcc = BytesBuilder();
-    avcc.add(<int>[
-      1,
-      sps.length > 1 ? sps[1] : 0x64,
-      sps.length > 2 ? sps[2] : 0x00,
-      sps.length > 3 ? sps[3] : 0x1F,
-      0xFF, // lengthSizeMinusOne = 3 (4 bytes)
-      0xE1, // 1 SPS
+    final vmhd = _Mp4Buf(20)
+      ..boxHeader('vmhd', 20)
+      ..u32(1)
+      ..zero(8);
+    final stbl = _wrapBox('stbl', <Uint8List>[
+      stsd.bytes,
+      _buildStts(samples, 3000),
+      _buildStss(samples),
+      _buildStscOnePerChunk(),
+      _buildStsz(samples),
+      _buildCo64(baseOffset, relOffsets),
     ]);
-    avcc.add(_u16(sps.length));
-    avcc.add(sps);
-    avcc.add(<int>[1]); // 1 PPS
-    avcc.add(_u16(pps.length));
-    avcc.add(pps);
-
-    final avc1 = BytesBuilder();
-    avc1.add(Uint8List(6));
-    avc1.add(_u16(1)); // data_reference_index
-    avc1.add(Uint8List(16));
-    avc1.add(_u16(width));
-    avc1.add(_u16(height));
-    avc1.add(_u32(0x00480000));
-    avc1.add(_u32(0x00480000));
-    avc1.add(_u32(0));
-    avc1.add(_u16(1));
-    avc1.add(Uint8List(32));
-    avc1.add(_u16(0x0018));
-    avc1.add(_u16(0xFFFF));
-    avc1.add(_box('avcC', avcc.takeBytes()));
-
-    final stsd = _box(
-      'stsd',
-      _concat(<Uint8List>[
-        Uint8List.fromList(<int>[0, 0, 0, 0, 0, 0, 0, 1]),
-        _box('avc1', avc1.takeBytes()),
-      ]),
-    );
-
-    final stts = _buildStts(samples, 3000);
-    final stss = _buildStss(samples);
-    final stsc = _buildStscOnePerChunk();
-    final stsz = _buildStsz(samples);
-    final co64 = _buildCo64(baseOffset, relativeOffsets);
-
-    final stbl = _box(
-      'stbl',
-      _concat(<Uint8List>[stsd, stts, stss, stsc, stsz, co64]),
-    );
-    final minf = _box('minf', _concat(<Uint8List>[vmhd, dinf, stbl]));
-    final mdia = _box('mdia', _concat(<Uint8List>[mdhd, hdlr, minf]));
-
-    return _box(
-      'trak',
-      _concat(<Uint8List>[_box('tkhd', tkhd.takeBytes()), mdia]),
-    );
+    final minf = _wrapBox('minf', <Uint8List>[vmhd.bytes, _buildDinf(), stbl]);
+    final mdia = _wrapBox('mdia', <Uint8List>[
+      _buildMdhd(timescale, duration),
+      _buildHdlr('vide', 'VideoHandler'),
+      minf,
+    ]);
+    return _wrapBox('trak', <Uint8List>[
+      _buildTkhd(trackId: 1, duration: duration, width: width, height: height, isAudio: false),
+      mdia,
+    ]);
   }
 
   static Uint8List _buildAudioTrak({
-    required int trackId,
     required int timescale,
     required int duration,
-    required int movieTimescale,
     required int movieDuration,
     required List<_MediaSample> samples,
     required int baseOffset,
-    required List<int> relativeOffsets,
-    required int audioObjType,
-    required int audioFreqIndex,
-    required int audioChannels,
+    required Int64List relOffsets,
+    required int objType,
+    required int freqIndex,
+    required int channels,
   }) {
-    final tkhd = BytesBuilder();
-    tkhd.add(<int>[0, 0, 0, 3]);
-    tkhd.add(_u32(0));
-    tkhd.add(_u32(0));
-    tkhd.add(_u32(trackId));
-    tkhd.add(_u32(0));
-    tkhd.add(_u32(movieDuration));
-    tkhd.add(Uint8List(8));
-    tkhd.add(<int>[0, 0, 0, 0, 0x01, 0x00, 0, 0]);
-    tkhd.add(_unityMatrix());
-    tkhd.add(_u32(0));
-    tkhd.add(_u32(0));
+    final asc1 = ((objType & 0x1F) << 3) | ((freqIndex >> 1) & 0x07);
+    final asc2 = ((freqIndex & 0x01) << 7) | ((channels & 0x0F) << 3);
 
-    final mdhd = _buildMdhd(timescale: timescale, duration: duration);
-    final hdlr = _buildHdlr('soun', 'SoundHandler');
-    final smhd = _box('smhd', <int>[0, 0, 0, 0, 0, 0, 0, 0]);
-    final dinf = _buildDinf();
+    const esdsSize = 39;
+    const mp4aSize = 8 + 28 + esdsSize;
+    const stsdSize = 16 + mp4aSize;
+    final stsd = _Mp4Buf(stsdSize);
+    stsd.boxHeader('stsd', stsdSize);
+    stsd.u32(0);
+    stsd.u32(1);
+    stsd.boxHeader('mp4a', mp4aSize);
+    stsd.zero(6);
+    stsd.u16(1);
+    stsd.zero(8);
+    stsd.u16(channels);
+    stsd.u16(16);
+    stsd.zero(4);
+    stsd.u32(timescale << 16);
+    stsd.boxHeader('esds', esdsSize);
+    stsd.u32(0);
+    stsd.raw(Uint8List.fromList(<int>[
+      0x03, 25, 0x00, 0x02, 0x00,
+      0x04, 17, 0x40, 0x15, 0x00, 0x00, 0x00,
+      0x00, 0x01, 0xF4, 0x00, 0x00, 0x01, 0xF4, 0x00,
+      0x05, 2, asc1, asc2,
+      0x06, 1, 0x02,
+    ]));
 
-    final ascByte1 = ((audioObjType & 0x1F) << 3) | ((audioFreqIndex >> 1) & 0x07);
-    final ascByte2 = ((audioFreqIndex & 0x01) << 7) | ((audioChannels & 0x0F) << 3);
-
-    final esds = _box('esds', <int>[
-      0, 0, 0, 0, // version + flags
-      0x03, 25, // ES_DescrTag
-      0x00, 0x02, 0x00, // ES_ID=2, flags=0
-      0x04, 17, // DecoderConfigDescrTag
-      0x40, 0x15, // MPEG-4 Audio, streamType=5
-      0x00, 0x00, 0x00,
-      0x00, 0x01, 0xF4, 0x00, // maxBitrate
-      0x00, 0x01, 0xF4, 0x00, // avgBitrate
-      0x05, 2, ascByte1, ascByte2, // AudioSpecificConfig
-      0x06, 1, 0x02, // SLConfigDescriptor
+    final stts = _Mp4Buf(24)
+      ..boxHeader('stts', 24)
+      ..u32(0)
+      ..u32(1)
+      ..u32(samples.length)
+      ..u32(1024);
+    final smhd = _Mp4Buf(16)
+      ..boxHeader('smhd', 16)
+      ..zero(8);
+    final stbl = _wrapBox('stbl', <Uint8List>[
+      stsd.bytes,
+      stts.bytes,
+      _buildStscOnePerChunk(),
+      _buildStsz(samples),
+      _buildCo64(baseOffset, relOffsets),
     ]);
-
-    final mp4a = BytesBuilder();
-    mp4a.add(Uint8List(6));
-    mp4a.add(_u16(1)); // data_reference_index
-    mp4a.add(Uint8List(8));
-    mp4a.add(_u16(audioChannels));
-    mp4a.add(_u16(16)); // sampleSize
-    mp4a.add(Uint8List(4));
-    mp4a.add(_u32(timescale << 16));
-    mp4a.add(esds);
-
-    final stsd = _box(
-      'stsd',
-      _concat(<Uint8List>[
-        Uint8List.fromList(<int>[0, 0, 0, 0, 0, 0, 0, 1]),
-        _box('mp4a', mp4a.takeBytes()),
-      ]),
-    );
-
-    final stts = _box('stts', <int>[
-      0, 0, 0, 0,
-      ..._u32(1),
-      ..._u32(samples.length),
-      ..._u32(1024),
+    final minf = _wrapBox('minf', <Uint8List>[smhd.bytes, _buildDinf(), stbl]);
+    final mdia = _wrapBox('mdia', <Uint8List>[
+      _buildMdhd(timescale, duration),
+      _buildHdlr('soun', 'SoundHandler'),
+      minf,
     ]);
-    final stsc = _buildStscOnePerChunk();
-    final stsz = _buildStsz(samples);
-    final co64 = _buildCo64(baseOffset, relativeOffsets);
-
-    final stbl = _box(
-      'stbl',
-      _concat(<Uint8List>[stsd, stts, stsc, stsz, co64]),
-    );
-    final minf = _box('minf', _concat(<Uint8List>[smhd, dinf, stbl]));
-    final mdia = _box('mdia', _concat(<Uint8List>[mdhd, hdlr, minf]));
-
-    return _box(
-      'trak',
-      _concat(<Uint8List>[_box('tkhd', tkhd.takeBytes()), mdia]),
-    );
-  }
-
-  static Uint8List _buildMdhd({required int timescale, required int duration}) {
-    final b = BytesBuilder();
-    b.add(<int>[0, 0, 0, 0]);
-    b.add(_u32(0));
-    b.add(_u32(0));
-    b.add(_u32(timescale));
-    b.add(_u32(duration));
-    b.add(<int>[0x55, 0xC4, 0, 0]); // 'und'
-    return _box('mdhd', b.takeBytes());
-  }
-
-  static Uint8List _buildHdlr(String type, String name) {
-    final b = BytesBuilder();
-    b.add(<int>[0, 0, 0, 0]);
-    b.add(_u32(0));
-    b.add(_ascii(type));
-    b.add(Uint8List(12));
-    b.add(_ascii(name));
-    b.add(<int>[0]);
-    return _box('hdlr', b.takeBytes());
-  }
-
-  static Uint8List _buildDinf() {
-    final url = _box('url ', <int>[0, 0, 0, 1]);
-    final dref = _box(
-      'dref',
-      _concat(<Uint8List>[
-        Uint8List.fromList(<int>[0, 0, 0, 0, 0, 0, 0, 1]),
-        url,
-      ]),
-    );
-    return _box('dinf', dref);
-  }
-
-  static Uint8List _buildStts(List<_MediaSample> samples, int defaultDelta) {
-    final entries = <(int count, int delta)>[];
-    for (var i = 0; i < samples.length; i++) {
-      final delta = (i + 1 < samples.length)
-          ? (samples[i + 1].dts - samples[i].dts)
-          : defaultDelta;
-      final validDelta = delta > 0 ? delta : defaultDelta;
-      if (entries.isNotEmpty && entries.last.$2 == validDelta) {
-        entries[entries.length - 1] = (entries.last.$1 + 1, validDelta);
-      } else {
-        entries.add((1, validDelta));
-      }
-    }
-    final b = BytesBuilder();
-    b.add(<int>[0, 0, 0, 0]);
-    b.add(_u32(entries.length));
-    for (final e in entries) {
-      b.add(_u32(e.$1));
-      b.add(_u32(e.$2));
-    }
-    return _box('stts', b.takeBytes());
-  }
-
-  static Uint8List _buildStss(List<_MediaSample> samples) {
-    final keyIndices = <int>[];
-    for (var i = 0; i < samples.length; i++) {
-      if (samples[i].isKeyFrame) keyIndices.add(i + 1);
-    }
-    if (keyIndices.isEmpty) keyIndices.add(1);
-    final b = BytesBuilder();
-    b.add(<int>[0, 0, 0, 0]);
-    b.add(_u32(keyIndices.length));
-    for (final idx in keyIndices) {
-      b.add(_u32(idx));
-    }
-    return _box('stss', b.takeBytes());
-  }
-
-  static Uint8List _buildStscOnePerChunk() {
-    return _box('stsc', <int>[
-      0, 0, 0, 0,
-      ..._u32(1),
-      ..._u32(1),
-      ..._u32(1),
-      ..._u32(1),
+    return _wrapBox('trak', <Uint8List>[
+      _buildTkhd(trackId: 2, duration: movieDuration, width: 0, height: 0, isAudio: true),
+      mdia,
     ]);
   }
-
-  static Uint8List _buildStsz(List<_MediaSample> samples) {
-    final b = BytesBuilder();
-    b.add(<int>[0, 0, 0, 0]);
-    b.add(_u32(0));
-    b.add(_u32(samples.length));
-    for (final s in samples) {
-      b.add(_u32(s.data.length));
-    }
-    return _box('stsz', b.takeBytes());
-  }
-
-  static Uint8List _buildCo64(int baseOffset, List<int> relativeOffsets) {
-    final b = BytesBuilder();
-    b.add(<int>[0, 0, 0, 0]);
-    b.add(_u32(relativeOffsets.length));
-    for (final rel in relativeOffsets) {
-      b.add(_u64(baseOffset + rel));
-    }
-    return _box('co64', b.takeBytes());
-  }
-
-  static Uint8List _box(String type, List<int> payload) {
-    final size = 8 + payload.length;
-    final b = BytesBuilder(copy: false);
-    b.add(_u32(size));
-    b.add(_ascii(type));
-    b.add(payload);
-    return b.takeBytes();
-  }
-
-  static Uint8List _concat(List<Uint8List> parts) {
-    final b = BytesBuilder(copy: false);
-    for (final p in parts) {
-      b.add(p);
-    }
-    return b.takeBytes();
-  }
-
-  static List<int> _ascii(String s) => s.codeUnits;
-
-  static List<int> _u16(int v) => <int>[(v >> 8) & 0xFF, v & 0xFF];
-
-  static List<int> _u32(int v) => <int>[
-        (v >> 24) & 0xFF,
-        (v >> 16) & 0xFF,
-        (v >> 8) & 0xFF,
-        v & 0xFF,
-      ];
-
-  static List<int> _u64(int v) => <int>[
-        (v >> 56) & 0xFF,
-        (v >> 48) & 0xFF,
-        (v >> 40) & 0xFF,
-        (v >> 32) & 0xFF,
-        (v >> 24) & 0xFF,
-        (v >> 16) & 0xFF,
-        (v >> 8) & 0xFF,
-        v & 0xFF,
-      ];
-
-  static List<int> _unityMatrix() => <int>[
-        ..._u32(0x00010000),
-        ..._u32(0),
-        ..._u32(0),
-        ..._u32(0),
-        ..._u32(0x00010000),
-        ..._u32(0),
-        ..._u32(0),
-        ..._u32(0),
-        ..._u32(0x40000000),
-      ];
 }
 
 class _BitReader {
-  _BitReader(this._bytes);
-
-  final List<int> _bytes;
+  _BitReader(this._bytes, this._length);
+  final Uint8List _bytes;
+  final int _length;
   int _byteOffset = 0;
   int _bitOffset = 0;
 
   int readBits(int count) {
     var result = 0;
     for (var i = 0; i < count; i++) {
-      if (_byteOffset >= _bytes.length) {
-        throw const FormatException('Unexpected end of SPS RBSP');
-      }
-      final bit = (_bytes[_byteOffset] >> (7 - _bitOffset)) & 0x01;
-      result = (result << 1) | bit;
-      _bitOffset++;
-      if (_bitOffset == 8) {
+      if (_byteOffset >= _length) throw const FormatException('Unexpected end of SPS RBSP');
+      result = (result << 1) | ((_bytes[_byteOffset] >> (7 - _bitOffset)) & 1);
+      if (++_bitOffset == 8) {
         _bitOffset = 0;
         _byteOffset++;
       }
@@ -1003,22 +910,15 @@ class _BitReader {
   }
 
   int readUe() {
-    var leadingZeros = 0;
+    var zeros = 0;
     while (readBits(1) == 0) {
-      leadingZeros++;
-      if (leadingZeros > 31) {
-        throw const FormatException('Exp-Golomb overflow');
-      }
+      if (++zeros > 31) throw const FormatException('Exp-Golomb overflow');
     }
-    if (leadingZeros == 0) return 0;
-    final suffix = readBits(leadingZeros);
-    return ((1 << leadingZeros) - 1) + suffix;
+    return zeros == 0 ? 0 : ((1 << zeros) - 1) + readBits(zeros);
   }
 
   int readSe() {
     final ue = readUe();
-    if (ue == 0) return 0;
-    final sign = (ue & 1) == 1 ? 1 : -1;
-    return sign * ((ue + 1) >> 1);
+    return ue == 0 ? 0 : ((ue & 1) == 1 ? 1 : -1) * ((ue + 1) >> 1);
   }
 }

@@ -1,3 +1,4 @@
+import AppKit
 //
 //  NSColor.swift
 //  flutter_inappwebview

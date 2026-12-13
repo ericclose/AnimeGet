@@ -1,3 +1,4 @@
+import AppKit
 //
 //  PrintJobInfo.swift
 //  flutter_downloader

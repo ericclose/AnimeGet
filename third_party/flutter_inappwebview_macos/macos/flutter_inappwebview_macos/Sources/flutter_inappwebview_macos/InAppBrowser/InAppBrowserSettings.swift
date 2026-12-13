@@ -1,3 +1,4 @@
+import AppKit
 //
 //  InAppBrowserOptions.swift
 //  flutter_inappwebview

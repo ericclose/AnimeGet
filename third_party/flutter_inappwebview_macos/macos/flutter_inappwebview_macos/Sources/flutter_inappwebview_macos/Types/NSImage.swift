@@ -1,3 +1,4 @@
+import AppKit
 //
 //  NSImage.swift
 //  flutter_inappwebview
