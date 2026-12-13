@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:anime_get/models/anime_models.dart';
 import 'package:anime_get/services/anime_source_service.dart';
 import 'package:anime_get/services/download_manager.dart';
+import 'package:anime_get/services/platform_file_service.dart';
 import 'package:anime_get/services/ts_to_mp4_remuxer.dart';
 import 'package:anime_get/services/video_url_resolver.dart';
 import 'package:dio/dio.dart';
@@ -529,6 +530,93 @@ void main() {
         ),
         throwsException,
       );
+    });
+
+    test('P11 [Path normalization invariants & Counterexample #1]: idempotence, null-byte & prefix stripping across 300 random paths', () {
+      // Explicit counterexamples fixed: lowercase \\?\unc\, bare \\?\, null bytes, mixed slashes
+      expect(
+        PlatformFileService.normalizePath(r'Z:\/AnimeGet/ep1.mp4', isWindowsOverride: true),
+        r'Z:\AnimeGet\ep1.mp4',
+      );
+      expect(
+        PlatformFileService.normalizePath(r'\\?\unc\server\share\ep1.mp4', isWindowsOverride: true),
+        r'\\server\share\ep1.mp4',
+      );
+      expect(
+        PlatformFileService.normalizePath(r'\\?\UNC\server\share\ep1.mp4', isWindowsOverride: true),
+        r'\\server\share\ep1.mp4',
+      );
+      expect(
+        PlatformFileService.normalizePath(r'\\?\', isWindowsOverride: true),
+        '',
+      );
+      expect(
+        PlatformFileService.normalizePath('/Users/a\x00b//Downloads///ep1.mp4/', isWindowsOverride: false),
+        '/Users/ab/Downloads/ep1.mp4',
+      );
+      expect(
+        PlatformFileService.normalizePath('content://media/external/downloads/42', isWindowsOverride: false),
+        'content://media/external/downloads/42',
+      );
+
+      const prefixes = <String>['', '/', '//', r'\\?\', r'\\?\UNC\', r'\\?\unc\', 'C:/', r'Z:\/'];
+      const chars = 'abc中文0123 /\\\x00._-';
+      for (var t = 0; t < 300; t++) {
+        final isWin = t.isEven;
+        final raw = prefixes[rng.nextInt(prefixes.length)] +
+            List<String>.generate(1 + rng.nextInt(28), (_) => chars[rng.nextInt(chars.length)]).join();
+        final n1 = PlatformFileService.normalizePath(raw, isWindowsOverride: isWin);
+        final n2 = PlatformFileService.normalizePath(n1, isWindowsOverride: isWin);
+        expect(n2, n1, reason: 'idempotence failed for raw=$raw');
+        expect(n1.contains('\x00'), isFalse);
+        if (isWin) {
+          expect(n1.contains('/'), isFalse);
+          expect(n1.toLowerCase().startsWith(r'\\?\'), isFalse);
+          final body = n1.startsWith(r'\\') ? n1.substring(2) : n1;
+          expect(body.contains(r'\\'), isFalse);
+        } else {
+          expect(n1.contains('//'), isFalse);
+        }
+      }
+    });
+
+    test('P12 [Android MediaStore relative path & Counterexample #2]: traversal-safe, case-insensitive, idempotent across 300 paths', () {
+      expect(
+        PlatformFileService.androidMediaStoreRelativePath('/storage/emulated/0/download/AnimeGet'),
+        'Download/AnimeGet',
+      );
+      expect(
+        PlatformFileService.androidMediaStoreRelativePath('/storage/emulated/0/Download/../../etc/passwd'),
+        'Download/etc/passwd',
+      );
+      expect(
+        PlatformFileService.androidMediaStoreRelativePath('/sdcard/Download/acg'),
+        'Download/acg',
+      );
+
+      const bases = <String>[
+        '/storage/emulated/0/Download/',
+        '/storage/emulated/0/download/',
+        '/sdcard/Downloads/',
+        '/custom/path/',
+      ];
+      const segs = <String>['AnimeGet', 'acg', '..', '.', '', 'sub', '番剧', r'a\b'];
+      for (var t = 0; t < 300; t++) {
+        final raw = bases[rng.nextInt(bases.length)] +
+            List<String>.generate(1 + rng.nextInt(5), (_) => segs[rng.nextInt(segs.length)]).join('/');
+        final rel = PlatformFileService.androidMediaStoreRelativePath(raw);
+        expect(rel == 'Download' || rel.startsWith('Download/'), isTrue, reason: 'raw=$raw rel=$rel');
+        expect(rel.contains(r'\'), isFalse);
+        expect(rel.endsWith('/'), isFalse);
+        final parts = rel.split('/');
+        expect(parts.contains('..'), isFalse);
+        expect(parts.contains('.'), isFalse);
+        // Idempotence when re-prefixed with /storage/emulated/0/
+        expect(
+          PlatformFileService.androidMediaStoreRelativePath('/storage/emulated/0/$rel'),
+          rel,
+        );
+      }
     });
   });
 }

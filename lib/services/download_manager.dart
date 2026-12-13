@@ -7,12 +7,12 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/anime_models.dart';
 import 'anime_source_service.dart';
 import 'http_client.dart';
+import 'platform_file_service.dart';
 import 'ts_to_mp4_remuxer.dart';
 import 'video_url_resolver.dart';
 
@@ -102,9 +102,14 @@ class DownloadManager extends ChangeNotifier {
     searchHistory = prefs.getStringList('searchHistory') ?? <String>[];
 
     final savedDir = prefs.getString('downloadDirectoryPath');
-    _downloadDirectoryPath = (savedDir != null && savedDir.isNotEmpty && Directory(savedDir).existsSync())
-        ? savedDir
-        : await _resolveDefaultDownloadDirectory();
+    final isValidSavedDir = savedDir != null &&
+        savedDir.isNotEmpty &&
+        (Directory(savedDir).existsSync() ||
+            (!kIsWeb &&
+                Platform.isAndroid &&
+                (savedDir.contains('/Download/') || savedDir.endsWith('/Download'))));
+    _downloadDirectoryPath =
+        isValidSavedDir ? savedDir : await _resolveDefaultDownloadDirectory();
 
     final savedTasksJson = prefs.getString(_tasksStorageKey);
     if (savedTasksJson != null && savedTasksJson.isNotEmpty) {
@@ -149,83 +154,17 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
-  Future<bool> openInFileManager([String? targetPath]) async {
-    final rawPath = (targetPath != null && targetPath.isNotEmpty)
-        ? targetPath
-        : _downloadDirectoryPath;
-    if (rawPath.isEmpty) return false;
-    try {
-      final isFile = File(rawPath).existsSync() &&
-          File(rawPath).statSync().type == FileSystemEntityType.file;
-      final dirPath = Directory(rawPath).existsSync()
-          ? rawPath
-          : (File(rawPath).parent.existsSync() ? File(rawPath).parent.path : _downloadDirectoryPath);
-      if (Platform.isMacOS) {
-        final res = await Process.run('open', isFile ? <String>['-R', rawPath] : <String>[dirPath]);
-        return res.exitCode == 0;
-      }
-      if (Platform.isWindows) {
-        final res = await Process.run('explorer', <String>[isFile ? '/select,$rawPath' : dirPath]);
-        return res.exitCode == 0;
-      }
-      if (Platform.isLinux) {
-        return (await Process.run('xdg-open', <String>[dirPath])).exitCode == 0;
-      }
-      if (Platform.isAndroid) {
-        return await _mediaChannel.invokeMethod<bool>(
-              'openFolder',
-              <String, String>{'path': isFile ? File(rawPath).parent.path : rawPath},
-            ) ??
-            false;
-      }
-    } catch (e) {
-      debugPrint('Open in file manager failed: $e');
-    }
-    return false;
-  }
+  Future<bool> openInFileManager([String? targetPath]) =>
+      PlatformFileService.showInFolder(
+        targetPath,
+        fallbackDir: _downloadDirectoryPath,
+      );
 
-  Future<bool> openVideoFile([String? targetPath]) async {
-    if (targetPath == null || targetPath.isEmpty) return false;
-    try {
-      if (Platform.isMacOS) return (await Process.run('open', <String>[targetPath])).exitCode == 0;
-      if (Platform.isWindows) {
-        return (await Process.run('cmd', <String>['/c', 'start', '', targetPath])).exitCode == 0;
-      }
-      if (Platform.isLinux) return (await Process.run('xdg-open', <String>[targetPath])).exitCode == 0;
-      if (Platform.isAndroid) {
-        return await _mediaChannel.invokeMethod<bool>(
-              'openFile',
-              <String, String>{'path': targetPath},
-            ) ??
-            false;
-      }
-    } catch (e) {
-      debugPrint('Open video file failed: $e');
-    }
-    return false;
-  }
+  Future<bool> openVideoFile([String? targetPath]) =>
+      PlatformFileService.openFile(targetPath);
 
-  Future<String> _resolveDefaultDownloadDirectory() async {
-    try {
-      if (!kIsWeb && (Platform.isMacOS || Platform.isLinux || Platform.isWindows)) {
-        final downloads = await getDownloadsDirectory();
-        if (downloads != null) return downloads.path;
-      }
-      if (!kIsWeb && Platform.isAndroid) {
-        final target = Directory('/sdcard/Download/acg');
-        try {
-          if (!target.existsSync()) target.createSync(recursive: true);
-          return target.path;
-        } catch (_) {}
-      }
-      final appDoc = await getApplicationDocumentsDirectory();
-      final target = Directory('${appDoc.path}${Platform.pathSeparator}AnimeGet');
-      if (!target.existsSync()) target.createSync(recursive: true);
-      return target.path;
-    } catch (_) {
-      return Directory.systemTemp.path;
-    }
-  }
+  Future<String> _resolveDefaultDownloadDirectory() =>
+      PlatformFileService.resolveDefaultDownloadDirectory();
 
   Future<void> setThemeMode(ThemeMode mode) async {
     themeMode = mode;
@@ -494,19 +433,9 @@ class DownloadManager extends ChangeNotifier {
       toRemoveIds.add(task.id);
       _activeCancelTokens.remove(task.id)?.cancel('deleted');
       task.removeListener(_schedulePersistTasks);
-      final tempDir = Directory(_taskTempDirPath(task.id));
-      if (tempDir.existsSync()) {
-        try {
-          tempDir.deleteSync(recursive: true);
-        } catch (_) {}
-      }
+      unawaited(PlatformFileService.deleteTempWorkDir(task.id, _downloadDirectoryPath));
       if (deleteFile && task.outputPath != null && task.outputPath!.isNotEmpty) {
-        final outFile = File(task.outputPath!);
-        if (outFile.existsSync()) {
-          try {
-            outFile.deleteSync();
-          } catch (_) {}
-        }
+        unawaited(PlatformFileService.deleteFileOrUri(task.outputPath));
       }
     }
     if (toRemoveIds.isEmpty) return;
@@ -545,9 +474,6 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
     unawaited(persistTasksNow());
   }
-
-  String _taskTempDirPath(String taskId) =>
-      '$_downloadDirectoryPath${Platform.pathSeparator}temp_$taskId';
 
   Future<void> _performDownload(DownloadTask task) async {
     if (_downloadDirectoryPath.isEmpty) {
@@ -610,8 +536,10 @@ class DownloadManager extends ChangeNotifier {
       if (task.isCancelled || cancelToken.isCancelled) return;
 
       final totalSegments = segmentUrls.length;
-      final tempDir = Directory(_taskTempDirPath(task.id));
-      if (!tempDir.existsSync()) tempDir.createSync(recursive: true);
+      final tempDir = await PlatformFileService.resolveTempWorkDir(
+        task.id,
+        _downloadDirectoryPath,
+      );
 
       final initialStates = List<SegmentState>.generate(totalSegments, (idx) {
         final f = File('${tempDir.path}${Platform.pathSeparator}chunk_$idx.ts');
@@ -679,7 +607,8 @@ class DownloadManager extends ChangeNotifier {
         episodeTitle: task.episode.title,
         resolutionLabel: resolutionLabel,
       );
-      final tsPath = '$_downloadDirectoryPath${Platform.pathSeparator}$baseName.ts';
+      final stageDir = (!kIsWeb && Platform.isAndroid) ? tempDir.path : _downloadDirectoryPath;
+      final tsPath = '$stageDir${Platform.pathSeparator}$baseName.ts';
       final tsFile = File(tsPath);
       if (tsFile.existsSync()) tsFile.deleteSync();
 
@@ -708,7 +637,7 @@ class DownloadManager extends ChangeNotifier {
       }
 
       task.setRemuxing();
-      final mp4Path = '$_downloadDirectoryPath${Platform.pathSeparator}$baseName.mp4';
+      final mp4Path = '$stageDir${Platform.pathSeparator}$baseName.mp4';
       final mp4File = File(mp4Path);
       if (mp4File.existsSync()) mp4File.deleteSync();
 
@@ -722,9 +651,19 @@ class DownloadManager extends ChangeNotifier {
         try {
           tsFile.deleteSync();
         } catch (_) {}
-        task.setCompleted(mp4Path);
+        final finalPath = await PlatformFileService.saveCompletedVideo(
+          stagedFile: mp4File,
+          targetDir: _downloadDirectoryPath,
+          fileName: '$baseName.mp4',
+        );
+        task.setCompleted(finalPath);
       } else {
-        task.setCompleted(tsPath);
+        final finalPath = await PlatformFileService.saveCompletedVideo(
+          stagedFile: tsFile,
+          targetDir: _downloadDirectoryPath,
+          fileName: '$baseName.ts',
+        );
+        task.setCompleted(finalPath);
       }
 
       if (tempDir.existsSync()) {
@@ -812,7 +751,13 @@ class DownloadManager extends ChangeNotifier {
       seasonTitle: task.episode.seasonTitle,
       episodeTitle: task.episode.title,
     );
-    final mp4Path = '$_downloadDirectoryPath${Platform.pathSeparator}$baseName.mp4';
+    final mp4FileName = '$baseName.mp4';
+    final tempWorkDir = await PlatformFileService.resolveTempWorkDir(
+      task.id,
+      _downloadDirectoryPath,
+    );
+    final stageDir = (!kIsWeb && Platform.isAndroid) ? tempWorkDir.path : _downloadDirectoryPath;
+    final mp4Path = '$stageDir${Platform.pathSeparator}$mp4FileName';
     final referer = _determineSegmentReferer(task.source, directUrl);
     final headers = <String, dynamic>{
       'User-Agent': AppHttpClient.chromeUserAgent,
@@ -871,7 +816,12 @@ class DownloadManager extends ChangeNotifier {
       return;
     }
     if (task.phase == DownloadPhase.paused) return;
-    task.setCompleted(mp4Path);
+    final finalPath = await PlatformFileService.saveCompletedVideo(
+      stagedFile: File(mp4Path),
+      targetDir: _downloadDirectoryPath,
+      fileName: mp4FileName,
+    );
+    task.setCompleted(finalPath);
   }
 
   Future<bool> _downloadDirectMp4MultiRange({
@@ -885,8 +835,10 @@ class DownloadManager extends ChangeNotifier {
     final ranges = buildByteRanges(totalBytes, _maxWorkers);
     if (ranges.length <= 1) return false;
 
-    final tempDir = Directory(_taskTempDirPath(task.id));
-    if (!tempDir.existsSync()) tempDir.createSync(recursive: true);
+    final tempDir = await PlatformFileService.resolveTempWorkDir(
+      task.id,
+      _downloadDirectoryPath,
+    );
 
     final states = List<SegmentState>.generate(ranges.length, (i) {
       final f = File('${tempDir.path}${Platform.pathSeparator}part_$i.bin');
@@ -957,7 +909,12 @@ class DownloadManager extends ChangeNotifier {
       await sink.close();
     }
 
-    task.setCompleted(mp4Path);
+    final finalPath = await PlatformFileService.saveCompletedVideo(
+      stagedFile: outFile,
+      targetDir: _downloadDirectoryPath,
+      fileName: mp4Path.split(Platform.pathSeparator).last,
+    );
+    task.setCompleted(finalPath);
     if (tempDir.existsSync()) {
       try {
         tempDir.deleteSync(recursive: true);
