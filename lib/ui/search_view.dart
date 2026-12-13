@@ -32,6 +32,8 @@ class _SearchPaneState extends State<SearchPane> {
 
   String _selectedSeason = '';
   bool _multiSelectMode = true;
+  bool _isHistoryOpen = false;
+  bool _filterByInput = false;
   Cartoon? _lastCartoon;
 
   @override
@@ -43,6 +45,7 @@ class _SearchPaneState extends State<SearchPane> {
 
   List<String> _filteredHistory() {
     final history = widget.manager.searchHistory;
+    if (!_filterByInput) return history;
     final query = _searchController.text.trim().toLowerCase();
     if (query.isEmpty) return history;
     return history.where((item) => item.toLowerCase().contains(query)).toList();
@@ -50,8 +53,7 @@ class _SearchPaneState extends State<SearchPane> {
 
   void _syncHistoryOverlay() {
     if (!mounted) return;
-    final shouldShow =
-        _searchFocusNode.hasFocus && _filteredHistory().isNotEmpty;
+    final shouldShow = _isHistoryOpen && _filteredHistory().isNotEmpty;
     if (shouldShow && !_historyOverlayController.isShowing) {
       _historyOverlayController.show();
     } else if (!shouldShow && _historyOverlayController.isShowing) {
@@ -59,12 +61,24 @@ class _SearchPaneState extends State<SearchPane> {
     }
   }
 
-  void _onSearchFocusChanged() {
+  void _openHistoryDropdown() {
+    _isHistoryOpen = true;
+    _filterByInput = false;
     _syncHistoryOverlay();
+  }
+
+  void _onSearchFocusChanged() {
+    if (_searchFocusNode.hasFocus) {
+      _isHistoryOpen = true;
+      _filterByInput = false;
+      _syncHistoryOverlay();
+    }
     if (mounted) setState(() {});
   }
 
   void _closeHistoryDropdown() {
+    _isHistoryOpen = false;
+    _filterByInput = false;
     if (_historyOverlayController.isShowing) {
       _historyOverlayController.hide();
     }
@@ -332,7 +346,12 @@ class _SearchPaneState extends State<SearchPane> {
                   child: TextField(
                     controller: _searchController,
                     focusNode: _searchFocusNode,
-                    onTap: _syncHistoryOverlay,
+                    onTap: _openHistoryDropdown,
+                    onChanged: (_) {
+                      _filterByInput = true;
+                      _isHistoryOpen = true;
+                      _syncHistoryOverlay();
+                    },
                     style: const TextStyle(fontSize: 14.5),
                     decoration: InputDecoration(
                       hintText: widget.isDesktop
@@ -478,141 +497,147 @@ class _SearchPaneState extends State<SearchPane> {
         offset: const Offset(0, 6),
         child: TapRegion(
           groupId: _searchTapGroup,
-          child: ListenableBuilder(
-            listenable: Listenable.merge(<Listenable>[
-              widget.manager,
-              _searchController,
-            ]),
-            builder: (context, _) {
-              final items = _filteredHistory();
-              if (items.isEmpty) return const SizedBox.shrink();
-              return Material(
-                elevation: 8,
-                shadowColor: Colors.black.withValues(alpha: 0.14),
-                color: cs.surfaceContainerLowest,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: BorderSide(
-                    color: cs.outlineVariant.withValues(alpha: 0.8),
+          child: FocusScope(
+            canRequestFocus: false,
+            descendantsAreFocusable: false,
+            child: ListenableBuilder(
+              listenable: Listenable.merge(<Listenable>[
+                widget.manager,
+                _searchController,
+              ]),
+              builder: (context, _) {
+                final items = _filteredHistory();
+                if (items.isEmpty) return const SizedBox.shrink();
+                return Material(
+                  elevation: 8,
+                  shadowColor: Colors.black.withValues(alpha: 0.14),
+                  color: cs.surfaceContainerLowest,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: cs.outlineVariant.withValues(alpha: 0.8),
+                    ),
                   ),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: SizedBox(
-                  width: width,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 8, 8, 4),
-                        child: Row(
-                          children: <Widget>[
-                            Text(
-                              '最近搜索',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                            const Spacer(),
-                            TextButton(
-                              style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
+                  clipBehavior: Clip.antiAlias,
+                  child: SizedBox(
+                    width: width,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 8, 8, 4),
+                          child: Row(
+                            children: <Widget>[
+                              Text(
+                                '最近搜索',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: cs.onSurfaceVariant,
                                 ),
-                                minimumSize: const Size(0, 26),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                              onPressed: () {
-                                widget.manager.clearSearchHistory();
-                                _historyOverlayController.hide();
-                              },
-                              child: const Text(
-                                '清空',
-                                style: TextStyle(fontSize: 12),
+                              const Spacer(),
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  minimumSize: const Size(0, 26),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () {
+                                  widget.manager.clearSearchHistory();
+                                  _closeHistoryDropdown();
+                                },
+                                child: const Text(
+                                  '清空',
+                                  style: TextStyle(fontSize: 12),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      Divider(
-                        height: 1,
-                        color: cs.outlineVariant.withValues(alpha: 0.45),
-                      ),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 260),
-                        child: ListView.builder(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          shrinkWrap: true,
-                          itemCount: items.length,
-                          itemBuilder: (context, index) {
-                            final term = items[index];
-                            return InkWell(
-                              onTap: () {
-                                _searchController.text = term;
-                                _searchController.selection =
-                                    TextSelection.collapsed(
-                                  offset: term.length,
-                                );
-                                _submitSearch(term);
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 9,
-                                ),
-                                child: Row(
-                                  children: <Widget>[
-                                    Icon(
-                                      Icons.history_rounded,
-                                      size: 16,
-                                      color: cs.onSurfaceVariant,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        term,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          color: cs.onSurface,
-                                        ),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      icon: Icon(
-                                        Icons.close_rounded,
-                                        size: 15,
+                        Divider(
+                          height: 1,
+                          color: cs.outlineVariant.withValues(alpha: 0.45),
+                        ),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 260),
+                          child: ListView.builder(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            shrinkWrap: true,
+                            itemCount: items.length,
+                            itemBuilder: (context, index) {
+                              final term = items[index];
+                              return InkWell(
+                                canRequestFocus: false,
+                                onTap: () {
+                                  _searchController.text = term;
+                                  _searchController.selection =
+                                      TextSelection.collapsed(
+                                    offset: term.length,
+                                  );
+                                  _submitSearch(term);
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 9,
+                                  ),
+                                  child: Row(
+                                    children: <Widget>[
+                                      Icon(
+                                        Icons.history_rounded,
+                                        size: 16,
                                         color: cs.onSurfaceVariant,
                                       ),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(
-                                        minWidth: 28,
-                                        minHeight: 28,
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          term,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            color: cs.onSurface,
+                                          ),
+                                        ),
                                       ),
-                                      tooltip: '移除',
-                                      onPressed: () {
-                                        widget.manager
-                                            .removeSearchHistoryItem(term);
-                                        if (_filteredHistory().isEmpty) {
-                                          _historyOverlayController.hide();
-                                        }
-                                      },
-                                    ),
-                                  ],
+                                      IconButton(
+                                        icon: Icon(
+                                          Icons.close_rounded,
+                                          size: 15,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 28,
+                                          minHeight: 28,
+                                        ),
+                                        tooltip: '移除',
+                                        onPressed: () {
+                                          widget.manager
+                                              .removeSearchHistoryItem(term);
+                                          if (_filteredHistory().isEmpty) {
+                                            _closeHistoryDropdown();
+                                          }
+                                        },
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
+                              );
+                            },
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),

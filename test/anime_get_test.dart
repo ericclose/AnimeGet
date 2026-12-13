@@ -326,4 +326,43 @@ void main() {
     expect(find.text('再按一次返回桌面'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'Desktop search history dropdown opens on tap and supports delete & clear without focus-steal bug',
+      (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'searchHistory': <String>['仙逆', '凡人修仙传'],
+    });
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const AnimeGetApp());
+    await tester.pumpAndSettle();
+
+    // Hidden on main screen initially
+    expect(find.text('最近搜索'), findsNothing);
+    expect(find.text('仙逆'), findsNothing);
+
+    // Tap search box -> floating candidate dropdown appears
+    await tester.tap(find.byType(TextField).first);
+    await tester.pumpAndSettle();
+    expect(find.text('最近搜索'), findsOneWidget);
+    expect(find.text('仙逆'), findsOneWidget);
+    expect(find.text('凡人修仙传'), findsOneWidget);
+
+    // Delete single item works without focus-steal dismissing dropdown first
+    await tester.tap(find.byTooltip('移除').first);
+    await tester.pumpAndSettle();
+    expect(find.text('仙逆'), findsNothing);
+    expect(find.text('凡人修仙传'), findsOneWidget);
+
+    // Clear all works and closes dropdown
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    expect(find.text('最近搜索'), findsNothing);
+    expect(find.text('凡人修仙传'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
