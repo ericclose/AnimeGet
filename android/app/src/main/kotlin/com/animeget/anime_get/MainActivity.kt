@@ -166,6 +166,13 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) { false }
     }
 
+    private fun tryStartActivity(intent: Intent): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (_: Exception) {
+        false
+    }
+
     private fun openDocRelPath(rel: String): Boolean {
         val clean = rel.trim('/')
         val docUri = DocumentsContract.buildDocumentUri(
@@ -175,8 +182,7 @@ class MainActivity : FlutterActivity() {
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        if (intent.resolveActivity(packageManager) != null) { startActivity(intent); return true }
-        return false
+        return tryStartActivity(intent)
     }
 
     private fun showInFolder(path: String?): Boolean = try {
@@ -210,7 +216,7 @@ class MainActivity : FlutterActivity() {
                     val folderIntent = Intent(Intent.ACTION_VIEW)
                         .setDataAndType(FileProvider.getUriForFile(this, "$packageName.fileprovider", dir), "resource/folder")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    if (folderIntent.resolveActivity(packageManager) != null) { startActivity(folderIntent); return true }
+                    if (tryStartActivity(folderIntent)) return true
                 }
             }
             openDownloadsFallback()
@@ -219,10 +225,8 @@ class MainActivity : FlutterActivity() {
         }
     } catch (_: Exception) { false }
 
-    private fun openDownloadsFallback(): Boolean {
-        startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return true
-    }
+    private fun openDownloadsFallback(): Boolean =
+        tryStartActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
     private fun remuxTsToMp4(inputPath: String, outputPath: String): Boolean {
         var extractor: MediaExtractor? = null
@@ -231,10 +235,22 @@ class MainActivity : FlutterActivity() {
             extractor = MediaExtractor().apply { setDataSource(inputPath) }
             muxer = MediaMuxer(outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val tracks = mutableMapOf<Int, Int>()
+            val adtsSplitters = mutableMapOf<Int, AdtsFrameSplitter>()
             for (i in 0 until extractor.trackCount) {
                 val fmt = extractor.getTrackFormat(i)
                 val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
                 if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+                    if (mime == MediaFormat.MIMETYPE_AUDIO_AAC) {
+                        if (fmt.containsKey(MediaFormat.KEY_IS_ADTS)) {
+                            fmt.setInteger(MediaFormat.KEY_IS_ADTS, 0)
+                        }
+                        val sampleRate = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        } else {
+                            48000
+                        }
+                        adtsSplitters[i] = AdtsFrameSplitter(sampleRate)
+                    }
                     extractor.selectTrack(i)
                     tracks[i] = muxer.addTrack(fmt)
                 }
@@ -246,9 +262,21 @@ class MainActivity : FlutterActivity() {
             while (true) {
                 val sz = extractor.readSampleData(buf, 0)
                 if (sz < 0) break
-                tracks[extractor.sampleTrackIndex]?.let { t ->
-                    info.set(0, sz, extractor.sampleTime, extractor.sampleFlags)
-                    muxer.writeSampleData(t, buf, info)
+                val srcTrack = extractor.sampleTrackIndex
+                tracks[srcTrack]?.let { t ->
+                    val sampleTime = extractor.sampleTime
+                    val sampleFlags = extractor.sampleFlags
+                    val splitter = adtsSplitters[srcTrack]
+                    if (splitter != null) {
+                        val frames = splitter.split(buf.array(), 0, sz, sampleTime)
+                        for (frame in frames) {
+                            info.set(frame.offset, frame.length, frame.presentationTimeUs, sampleFlags)
+                            muxer.writeSampleData(t, buf, info)
+                        }
+                    } else {
+                        info.set(0, sz, sampleTime, sampleFlags)
+                        muxer.writeSampleData(t, buf, info)
+                    }
                 }
                 extractor.advance()
             }
